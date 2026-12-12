@@ -1,0 +1,17 @@
+{
+  "name": "dashboard-deteksi-gas-api",
+  "version": "1.0.0",
+  "private": true,
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "simulasi": "node --env-file-if-exists=.env simulasi.js",
+    "test": "node --test test.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

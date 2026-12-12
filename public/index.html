@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Deteksi Gas dan Api</title>
+<link rel="preload" href="font.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="ikon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Deteksi Gas dan Api</h1>
+  <div class="atas">
+    <span id="koneksi" class="koneksi">Menghubungkan</span>
+    <button id="suara" type="button" aria-pressed="false">Nyalakan suara</button>
+  </div>
+</header>
+
+<main>
+  <div class="kiri">
+    <section id="kondisi" class="kondisi" data-tingkat="netral">
+      <svg class="adegan" viewBox="0 0 360 210" aria-hidden="true">
+        <path class="dinding" d="M40 92 180 22l140 70v102H40z"/>
+        <path class="atap" d="M22 101 180 22l158 79"/>
+        <path class="lantai" d="M22 194h316"/>
+        <path class="pipa" d="M101 130v-18h120v38"/>
+        <path class="aliran" d="M101 130v-18h120v38"/>
+        <path class="tabung" d="M82 194v-44q0-14 19-14t19 14v44z"/>
+        <path class="rinci" d="M92 136v-8h18v8M82 168h38"/>
+        <g class="katup"><circle cx="161" cy="112" r="13"/><path d="M151 112h20"/></g>
+        <path class="kompor" d="M190 156h84v38h-84z"/>
+        <path class="rinci" d="M200 150h24M240 150h24M190 168h84M204 181h56"/>
+        <g class="alat"><rect x="244" y="92" width="34" height="22" rx="6"/><circle cx="268" cy="103" r="3.5"/></g>
+        <g class="gas"><path d="M128 96q-8-12 4-18t0-18"/><path d="M150 90q-8-12 4-18t0-16"/><path d="M174 92q-8-12 4-18t0-18"/></g>
+        <path class="api" d="M252 150c-20 0-20-18-9-29 1 7 5 8 6 4 2-8-1-14 5-20 1 12 16 17 14 31-1 9-7 14-16 14z"/>
+      </svg>
+      <div class="kata" id="kata" role="status">
+        <h2 id="judul">Memuat data</h2>
+        <p id="penjelasan">Mengambil kondisi terakhir dari server.</p>
+      </div>
+    </section>
+
+    <section class="kendali" aria-label="Kondisi alat dan kontrol">
+      <dl>
+        <div><dt>Valve gas</dt><dd id="valve">-</dd></div>
+        <div><dt>Alarm</dt><dd id="alarm">-</dd></div>
+        <div><dt>Data terakhir</dt><dd id="waktu">-</dd></div>
+      </dl>
+      <form id="formulir" hidden>
+        <label for="password">Password untuk mengontrol valve</label>
+        <div><input id="password" type="password" autocomplete="current-password" required><button class="utama">Masuk</button></div>
+      </form>
+      <div id="tombol" hidden>
+        <button id="tutup" type="button" class="utama">Tutup valve</button>
+        <button id="reset" type="button">Buka valve</button>
+      </div>
+      <p id="pesan" role="status"></p>
+    </section>
+  </div>
+
+  <div class="kanan">
+    <fieldset class="rentang">
+      <legend class="tersembunyi">Rentang grafik</legend>
+      <label><input type="radio" name="menit" value="15" checked><span>15 menit</span></label>
+      <label><input type="radio" name="menit" value="60"><span>1 jam</span></label>
+      <label><input type="radio" name="menit" value="1440"><span>24 jam</span></label>
+    </fieldset>
+
+    <div class="grafik-baris" id="grafik-baris">
+      <section class="grafik">
+        <div class="kepala"><h3>Kenaikan gas</h3><strong id="nilai-gas">-</strong></div>
+        <p>Bahaya kalau naik melewati garis batas. Nilai mentah sensor, bukan ppm.</p>
+        <div class="plot" id="plot-gas"></div>
+      </section>
+      <section class="grafik">
+        <div class="kepala"><h3>Sensor api</h3><strong id="nilai-api">-</strong></div>
+        <p>Bahaya kalau turun melewati garis batas. Nilai mentah sensor.</p>
+        <div class="plot" id="plot-api"></div>
+      </section>
+    </div>
+    <details>
+      <summary>Lihat data grafik sebagai tabel</summary>
+      <div class="gulir" tabindex="0" role="region" aria-label="Tabel data grafik"><table>
+        <thead><tr><th scope="col">Waktu</th><th scope="col">Kenaikan gas</th><th scope="col">Sensor api</th></tr></thead>
+        <tbody id="tabel"></tbody>
+      </table></div>
+    </details>
+  </div>
+
+  <section class="riwayat">
+    <h3>Riwayat kejadian</h3>
+    <ol id="kejadian"></ol>
+  </section>
+</main>
+<footer>Prototipe kuliah Kelompok 10, bukan alat keselamatan bersertifikat.</footer>
+<script src="app.js"></script>
+</body>
+</html>
