@@ -1,0 +1,15 @@
+user esp32-01
+topic write lpg/v1/esp32-01/telemetry
+topic write lpg/v1/esp32-01/presence
+topic write lpg/v1/esp32-01/events
+topic write lpg/v1/esp32-01/command-result
+topic read lpg/v1/esp32-01/commands
+topic read lpg/v1/esp32-01/event-receipt
+
+user guard-api
+topic read lpg/v1/esp32-01/telemetry
+topic read lpg/v1/esp32-01/presence
+topic read lpg/v1/esp32-01/events
+topic read lpg/v1/esp32-01/command-result
+topic write lpg/v1/esp32-01/commands
+topic write lpg/v1/esp32-01/event-receipt

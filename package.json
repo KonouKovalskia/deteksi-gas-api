@@ -1,17 +1,13 @@
 {
-  "name": "dashboard-deteksi-gas-api",
-  "version": "1.0.0",
+  "name": "lpg-guard-web",
+  "version": "1.1.0",
   "private": true,
-  "main": "server.js",
-  "engines": {
-    "node": ">=20"
-  },
+  "type": "module",
+  "engines": {"node": ">=22.13.0"},
   "scripts": {
-    "start": "node --env-file-if-exists=.env server.js",
-    "simulasi": "node --env-file-if-exists=.env simulasi.js",
-    "test": "node --test test.js"
-  },
-  "dependencies": {
-    "pg": "^8.23.1"
+    "postinstall": "npm ci --prefix backend --no-audit --no-fund",
+    "start": "node --env-file-if-exists=backend/.env server.js",
+    "demo": "node server.js --demo",
+    "test": "npm test --prefix backend"
   }
 }

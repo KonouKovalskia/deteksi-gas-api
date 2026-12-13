@@ -1,0 +1,31 @@
+name: lpg_guard
+description: Monitor bench LPG Guard
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: '>=3.13.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
+  go_router: 16.2.1
+  material_ui: 1.13.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
+  fonts:
+    - family: Barlow Condensed
+      fonts:
+        - asset: assets/BarlowCondensed-SemiBold.ttf
+          weight: 600
+    - family: Inter
+      fonts:
+        - asset: assets/Inter-Variable.ttf
+    - family: IBM Plex Mono
+      fonts:
+        - asset: assets/IBMPlexMono-Regular.ttf
