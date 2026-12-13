@@ -233,12 +233,11 @@ class _Device extends State<Device> {
     return col([
       flow([
         title('Perangkat'),
-        if (!valve)
-          action(
-            'Wi-Fi ESP32',
-            () => go('/perangkat?tab=wifi'),
-            icon: Icons.wifi,
-          ),
+        action(
+          'USB dan Wi-Fi',
+          () => go('/perangkat?tab=wifi'),
+          icon: Icons.usb,
+        ),
         action(
           'Notifikasi',
           () => go('/perangkat?tab=notifikasi'),
@@ -432,12 +431,44 @@ class _WifiSettings extends State<WifiSettings> {
   final network = TextEditingController(), password = TextEditingController();
   bool busy = false, verified = false, supported = false, saved = false;
   String? result;
+  Json usb = {};
+  bool linking = false;
+  Timer? poll;
 
   @override
   void initState() {
     super.initState();
     checkSupport();
+    usbStatus();
+    poll = Timer.periodic(const Duration(seconds: 2), (_) => usbStatus());
   }
+
+  Future<void> usbStatus() async {
+    try {
+      final next = await api('#usb', 'status');
+      if (mounted) setState(() => usb = next);
+    } catch (_) {}
+  }
+
+  Future<void> link(String action) async {
+    if (linking) return;
+    setState(() => linking = true);
+    try {
+      usb = await api('#usb', action);
+    } catch (e) {
+      notice(e);
+    } finally {
+      if (mounted) setState(() => linking = false);
+    }
+  }
+
+  String? get usbBlocked => store.sim
+      ? 'Mode simulasi tidak memakai USB.'
+      : !store.operator
+      ? 'Hanya tersedia untuk operator.'
+      : usb['supported'] != true
+      ? 'Gunakan Chrome atau Edge di laptop dengan HTTPS.'
+      : null;
 
   Future<void> checkSupport() async {
     try {
@@ -450,6 +481,7 @@ class _WifiSettings extends State<WifiSettings> {
 
   @override
   void dispose() {
+    poll?.cancel();
     network.dispose();
     password.dispose();
     super.dispose();
@@ -501,17 +533,57 @@ class _WifiSettings extends State<WifiSettings> {
       busy ? null : () => go('/perangkat'),
       icon: Icons.arrow_back,
     ),
-    title('Wi-Fi ESP32'),
+    title('USB dan Wi-Fi'),
+    gap,
+    box(
+      col([
+        flow([
+          const Icon(Icons.usb, color: mint),
+          txt('Data lewat USB', weight: FontWeight.w700),
+        ]),
+        small,
+        note(
+          'Untuk tempat tanpa Wi-Fi. Colok ESP32 ke laptop ini, tutup Serial Monitor, lalu biarkan tab ini terbuka. Laptop tetap butuh internet. Membuka port bisa memulai ulang ESP32, lalu sensor gas pemanasan 60 detik.',
+        ),
+        gap,
+        if (usbBlocked != null)
+          txt(usbBlocked!, color: warn)
+        else ...[
+          txt(
+            usb['mode'] == 'usb'
+                ? 'Tersambung · data lewat USB'
+                : usb['mode'] == 'wifi'
+                ? 'Tersambung · data sudah lewat Wi-Fi'
+                : 'Belum tersambung',
+            color: usb['active'] == true ? mint : muted,
+          ),
+          if ((usb['note'] ?? '') != '') txt(usb['note'], color: warn),
+          gap,
+          FilledButton(
+            onPressed: linking || busy
+                ? null
+                : () => link(usb['active'] == true ? 'stop' : 'start'),
+            child: Text(
+              linking
+                  ? 'Menunggu ESP32…'
+                  : usb['active'] == true
+                  ? 'Putuskan USB'
+                  : 'Pilih port dan sambungkan',
+            ),
+          ),
+        ],
+      ]),
+    ),
     gap,
     box(
       col([
         flow([
           const Icon(Icons.wifi, color: mint),
-          txt('Presentasi dengan adaptor', weight: FontWeight.w700),
+          txt('Atur Wi-Fi lewat USB', weight: FontWeight.w700),
         ]),
         small,
         note(
-          '1. Pasang firmware LPG Guard yang sudah disiapkan untuk broker MQTT. Sambungkan kabel USB data dan tutup Serial Monitor.',
+          '1. Upload firmware terbaru. Sambungkan kabel USB data dan tutup Serial Monitor.',
         ),
         small,
         note(
@@ -523,7 +595,7 @@ class _WifiSettings extends State<WifiSettings> {
         ),
         gap,
         note(
-          'Wi-Fi tersimpan di alat. Broker dan server harus tetap online saat laptop dimatikan. HP cukup membuka dashboard melalui internet.',
+          'Wi-Fi tersimpan di alat. Server harus tetap online saat laptop dimatikan. HP cukup membuka dashboard melalui internet.',
         ),
       ]),
     ),

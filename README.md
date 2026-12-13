@@ -6,6 +6,11 @@ Dashboard Pemrograman Platform IoT untuk satu ESP32. Jalur yang dapat langsung d
 
 ESP32 dengan `deteksi_gas_web.ino` mengirim data ke `POST /api/alat` memakai header `X-Kunci-Alat`. Server menerjemahkannya ke format LPG Guard, jadi broker MQTT tidak diperlukan. Dashboard bisa menutup katup, mereset alarm, dan membuka katup lagi. Server menolak reset selama gas atau api masih terdeteksi.
 
+Di **Perangkat → USB dan Wi-Fi**, operator bisa memakai kabel USB lewat Chrome atau Edge di laptop:
+
+- **Data lewat USB:** browser meneruskan data ESP32 ke server dan perintah katup kembali ke alat. Tab harus tetap terbuka dan laptop tetap butuh internet. Kalau ESP32 sedang berhasil mengirim lewat Wi-Fi, data USB tidak dipakai.
+- **Atur Wi-Fi:** nama dan sandi disimpan di ESP32 tanpa melewati server, dan menggantikan isi `WIFI_SSID` di `.ino`.
+
 Render cukup memakai paket gratis dengan dua variabel:
 
 | Variabel | Isi |

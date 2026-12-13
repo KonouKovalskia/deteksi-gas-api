@@ -203,7 +203,7 @@ export async function createApp({
         post = m === 'POST',
         del = m === 'DELETE';
       if (device && post && target.pathname === '/api/alat') {
-        const reply = device(req.headers['x-kunci-alat'], provided ?? (await bodyOf(req)));
+        const reply = device.post(req.headers['x-kunci-alat'], provided ?? (await bodyOf(req)));
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end(reply);
       }
@@ -316,6 +316,10 @@ export async function createApp({
       if (path === d + '/events' && get) {
         exact(q, 'cursor', 'kind', 'day');
         return json(g.events(q));
+      }
+      if (device && path === d + '/usb' && post) {
+        operatorOnly();
+        return json({ reply: device.accept(b) });
       }
       if (path === d + '/commands' && post) {
         operatorOnly();

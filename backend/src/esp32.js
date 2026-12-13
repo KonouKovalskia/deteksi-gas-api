@@ -24,8 +24,7 @@ export function httpBridge(g, key) {
     number = Math.max(number + 1, Math.floor(g.now() / 1000));
     pending = { number, wire };
   };
-  return (given, p) => {
-    check(timingSafeEqual(sha(given || ''), sha(key)), 401, 'kunci salah');
+  const accept = (p) => {
     check(['gas', 'api', 'margin', 'batasApi'].every((k) => adc(p[k])) &&
       Number.isInteger(p.naik) && Math.abs(p.naik) <= 4095 &&
       flags.every((k) => typeof p[k] === 'boolean') &&
@@ -80,5 +79,12 @@ export function httpBridge(g, key) {
       return '0';
     }
     return pending ? `${pending.number} ${names[pending.wire.type]}` : '0';
+  };
+  return {
+    accept,
+    post(given, p) {
+      check(timingSafeEqual(sha(given || ''), sha(key)), 401, 'kunci salah');
+      return accept(p);
+    },
   };
 }

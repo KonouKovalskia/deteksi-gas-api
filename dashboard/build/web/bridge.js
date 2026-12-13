@@ -175,6 +175,104 @@ async function pushInfo(action) {
     at: guardSub?.at,
   };
 }
+let usb = null, usbNote = '';
+async function usbStop(note = '') {
+  const link = usb;
+  usb = null;
+  usbNote = note;
+  if (!link) return;
+  clearInterval(link.beat);
+  await link.reader?.cancel().catch(() => {});
+  await link.done?.catch(() => {});
+}
+async function usbLink(action) {
+  const supported = !!(isSecureContext && navigator.serial?.requestPort);
+  const status = () => ({ supported, active: !!usb?.mode, mode: usb?.mode || null, note: usbNote });
+  if (action === 'status') return status();
+  if (action === 'stop') {
+    await usbStop();
+    return status();
+  }
+  if (!supported) return { error: 'Gunakan Chrome atau Edge di laptop dengan HTTPS.' };
+  if (action !== 'start' || guardSession.role !== 'operator' || guardSession.source !== 'ESP32')
+    return { error: 'Hanya operator pada mode ESP32.' };
+  if (usb || configuring) return { error: 'USB sedang dipakai.' };
+  const link = (usb = { mode: null });
+  const session = guardSession, encoder = new TextEncoder(), decoder = new TextDecoder();
+  let port, text = '', posting = false, ready;
+  const first = new Promise((ok) => (ready = ok));
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    link.reader = port.readable.getReader();
+    link.writer = port.writable.getWriter();
+  } catch (e) {
+    link.reader?.releaseLock();
+    usb = null;
+    return { error: e.name === 'NotFoundError' ? 'Pemilihan port dibatalkan.' :
+      'USB tidak tersedia. Tutup Serial Monitor dan periksa kabel data.' };
+  }
+  const send = (line) => link.writer.write(encoder.encode('\n' + line + '\n')).catch(() => {});
+  async function relay(json) {
+    if (posting) return;
+    posting = true;
+    try {
+      const { reply } = await guardRequest('/devices/' + session.deviceId + '/usb', 'POST', JSON.parse(json));
+      usbNote = '';
+      if (reply !== '0' && usb === link) await send('LPG1 CMD ' + reply);
+    } catch (e) {
+      usbNote = e.status ? e.message : 'Server belum terjangkau. Data dicoba lagi.';
+      if ([401, 403].includes(e.status) && usb === link) usbStop(usbNote);
+    } finally {
+      posting = false;
+    }
+  }
+  link.done = (async () => {
+    let lost = false;
+    try {
+      while (usb === link) {
+        const { value, done } = await link.reader.read();
+        if (done) break;
+        if (guardSession.name !== session.name) break;
+        text += decoder.decode(value, { stream: true });
+        const lines = text.split('\n');
+        text = lines.pop().slice(-1024);
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (line === 'LPG1 WIFI') link.mode = 'wifi';
+          else if (line.startsWith('LPG1 DATA ')) {
+            link.mode = 'usb';
+            relay(line.slice(10));
+          } else continue;
+          ready(true);
+          send('LPG1 USB');
+        }
+      }
+    } catch {
+      lost = true;
+    } finally {
+      clearInterval(link.beat);
+      ready(false);
+      link.reader.releaseLock();
+      link.writer.releaseLock();
+      await port.close().catch(() => {});
+      if (usb === link) {
+        usb = null;
+        usbNote = lost ? 'Kabel USB terputus.' : 'Sambungan USB berhenti.';
+      }
+    }
+  })();
+  send('LPG1 USB');
+  link.beat = setInterval(() => send('LPG1 USB'), 2000);
+  const limit = setTimeout(() => ready(false), 9000);
+  const answered = await first;
+  clearTimeout(limit);
+  if (!answered) {
+    if (usb === link) await usbStop();
+    return { error: 'Alat belum merespons. Pastikan deteksi_gas_web.ino terbaru sudah di-upload.' };
+  }
+  return status();
+}
 // The USB form must never pass credentials to guardRequest, fetch or storage.
 let configuring = false;
 async function provisionWifi(action, input) {
@@ -201,6 +299,7 @@ async function provisionWifi(action, input) {
   };
   configuring = true;
   try {
+    await usbStop();
     port = await navigator.serial.requestPort();
     await port.open({baudRate:115200});
     opened = true;
@@ -258,6 +357,7 @@ async function guardCall(path, method, json) {
   try {
     return JSON.stringify(
       path === '#wifi' ? await provisionWifi(method, JSON.parse(json)) :
+      path === '#usb' ? await usbLink(method) :
       path === '#push' ? await pushInfo(method) : await guardRequest(path, method, JSON.parse(json)),
     );
   } catch (e) {

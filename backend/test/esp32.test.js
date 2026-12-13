@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -17,7 +18,7 @@ const leak = { ...normal, gas: 1300, naik: 400, adaGas: true, alarmGas: true, va
 function lab(t, file) {
   let n = Date.now();
   const g = new Guard({ sim: false, file, now: () => n });
-  const post = httpBridge(g, key);
+  const { post } = httpBridge(g, key);
   t.after(() => g.db.isOpen && g.db.close());
   const step = (p) => { n += 2000; g.tick(); return post(key, p); };
   const command = (type) => g.submit({ type, requestId: randomUUID() }, 'operator');
@@ -107,7 +108,7 @@ test('Cadangan memulihkan insiden tanpa menimpa berkas lokal', async (t) => {
   t.after(() => back.db.close());
   assert.equal(back.active.incidentId, g.active.incidentId);
   assert.equal(back.events().items.length, g.events().items.length);
-  httpBridge(back, key)(key, leak);
+  httpBridge(back, key).post(key, leak);
   assert.equal(back.active.incidentId, g.active.incidentId);
 });
 test('Server live memakai kunci alat tanpa broker dan tanpa akun pemantau', async (t) => {
@@ -129,4 +130,40 @@ test('Server live memakai kunci alat tanpa broker dan tanpa akun pemantau', asyn
   assert.equal(await send(key), 200);
   assert.equal(app.g.online, true);
   assert.equal(app.g.one("SELECT count(*) n FROM accounts WHERE name='pemantau'").n, 0);
+});
+test('USB browser: data diteruskan, perintah kembali, dan sambungan ditutup', async () => {
+  const script = readFileSync(new URL('../../dashboard/web/bridge.js', import.meta.url), 'utf8');
+  for (const role of ['pemantau', 'operator']) {
+    const sent = [], posted = [];
+    let closed = 0, opened = 0, wake;
+    const queue = ['boot\nLPG1 DA', 'TA ' + JSON.stringify(normal) + '\r\n'];
+    const next = () => queue.length ? Promise.resolve({ value: Buffer.from(queue.shift()) })
+      : new Promise((ok) => { wake = ok; });
+    const port = {
+      open: async () => { opened++; }, close: async () => { closed++; },
+      readable: { getReader: () => ({ read: next, releaseLock() {}, cancel: async () => wake?.({ done: true }) }) },
+      writable: { getWriter: () => ({ write: async (x) => { sent.push(Buffer.from(x).toString().trim()); }, releaseLock() {} }) },
+    };
+    const context = { window: {}, navigator: { serial: { requestPort: async () => port } }, isSecureContext: true,
+      TextEncoder, TextDecoder, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval,
+      fetch: async (path, options) => {
+        posted.push([path, JSON.parse(options.body)]);
+        return { ok: true, json: async () => ({ reply: '77 tutup' }) };
+      } };
+    runInNewContext(script + '\nguardSession = ' + JSON.stringify({ name: role, role, source: 'ESP32', deviceId: 'esp32-01' }), context);
+    const call = async (action) => JSON.parse(await context.window.guardCall('#usb', action, '{}'));
+    const started = await call('start');
+    if (role === 'pemantau') {
+      assert.ok(started.error);
+      assert.equal(opened, 0);
+      continue;
+    }
+    assert.equal(started.mode, 'usb');
+    await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(posted[0][0], '/api/v1/devices/esp32-01/usb');
+    assert.deepEqual(posted[0][1], normal);
+    assert.ok(sent.includes('LPG1 CMD 77 tutup'));
+    assert.equal((await call('stop')).active, false);
+    assert.equal(closed, 1);
+  }
 });
