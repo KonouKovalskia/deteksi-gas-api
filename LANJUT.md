@@ -9,7 +9,7 @@ Branch `lpg-guard-fijar` sudah digabung ke `main` dan online. ESP32 → server N
 | Apa | Di mana |
 |---|---|
 | Dashboard | https://lpg-guard.onrender.com |
-| Kode ESP32 | `Tubes/deteksi_gas_web/deteksi_gas_web.ino` (`SERVER_URL` dan `KUNCI_ALAT` sudah diisi) |
+| Kode ESP32 | `Tubes/deteksi_gas_web/deteksi_gas_web.ino` (kunci asli, hanya di laptop). Salinan tanpa kunci ada di repo, `firmware/deteksi_gas_web/` |
 | Kode dashboard dan server | `Tubes/dashboard-web/` |
 | Repo (private, akun KonouKovalskia) | https://github.com/KonouKovalskia/deteksi-gas-api |
 | Semua rahasia | `Tubes/dashboard-web/.env.local`, tidak ikut ke git |
@@ -18,7 +18,7 @@ Branch `lpg-guard-fijar` sudah digabung ke `main` dan online. ESP32 → server N
 
 ## 1. Persiapan (Faiz)
 
-- [ ] Kirim `deteksi_gas_web.ino` ke teman lewat chat pribadi, karena berisi kunci asli.
+- [ ] Teman mengambil `firmware/deteksi_gas_web/deteksi_gas_web.ino` dari repo. Kirim `KUNCI_ALAT` lewat chat pribadi, karena di repo sengaja dikosongkan.
 - [ ] Buka dashboard beberapa menit sebelum tes. Server gratis tidur saat sepi dan butuh sekitar satu menit untuk bangun.
 - [ ] Login di dashboard: `operator` / `operator-demo` untuk kontrol, `pemantau` / `pemantau-demo` untuk melihat saja. Ganti sandi ini sebelum dipakai di luar tes.
 
@@ -59,6 +59,7 @@ Disusun dari kode dan tabel komponen PPTX, belum dicocokkan dengan rakitan asli.
 
 ### Upload
 
+- [ ] Isi `KUNCI_ALAT` dengan kunci dari Faiz. Jangan commit berkas yang sudah diisi.
 - [ ] Isi `WIFI_SSID` dan `WIFI_PASSWORD`, atau atur nanti dari dashboard di Perangkat → USB dan Wi-Fi. Wi-Fi harus 2,4 GHz tanpa halaman login, hotspot HP paling aman. Di iPhone, nyalakan Maximize Compatibility.
 - [ ] Colok ESP32 dengan kabel USB data. Pilih board **DOIT ESP32 DEVKIT V1** dan port-nya, lalu klik Upload.
 - [ ] Kalau berhenti di `Connecting...`, tahan tombol BOOT di board sampai upload mulai.
