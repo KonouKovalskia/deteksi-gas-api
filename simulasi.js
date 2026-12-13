@@ -1,4 +1,4 @@
-const URL_SERVER = process.env.URL_SERVER || 'http://localhost:3000';
+const URL_SERVER = process.env.URL_SERVER || 'http://127.0.0.1:8787';
 const mulai = Date.now();
 const s = { alarmGas: false, alarmApi: false, manual: false, ack: 0, berhasil: true };
 const acak = (n) => Math.round((Math.random() - 0.5) * n);

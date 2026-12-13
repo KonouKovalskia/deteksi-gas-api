@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lpg_guard/data/status.dart';
 
 void main() {
+  valveTests();
   test('Status pulih dan historis terpisah dari ACK serta usia data', () {
     expect(
       incidentState({'acknowledgedAt': '2026-12-12T00:00:00Z'}, stale: false),
@@ -42,6 +43,21 @@ void main() {
         'status': 'PENDING',
       }, DateTime.utc(2026, 12, 12, 0, 0, 7)),
       'Belum terkonfirmasi',
+    );
+  });
+}
+
+void valveTests() {
+  test('Status katup mengikuti perintah relay', () {
+    expect(valveState({'relayEnergized': true}), 'Terbuka');
+    expect(valveState({'relayEnergized': false}), 'Tertutup');
+    expect(valveState(null), 'Belum diketahui');
+    expect(hasValve(null), false);
+    expect(
+      hasValve({
+        'capabilities': {'valve': true},
+      }),
+      true,
     );
   });
 }

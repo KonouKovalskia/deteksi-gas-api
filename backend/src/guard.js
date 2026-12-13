@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 
 export const iso = (ms) => new Date(ms).toISOString();
 export const validId = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(s);
-export const types = { BUZZER_TEST: 'buzzerTest', RELAY_TEST: 'relayTest', OUTPUT_STOP: 'outputStop' };
+export const types = { BUZZER_TEST: 'buzzerTest', RELAY_TEST: 'relayTest', OUTPUT_STOP: 'outputStop',
+  VALVE_CLOSE: 'valve', ALARM_RESET: 'valve' };
+const valve = (type) => ['VALVE_CLOSE', 'ALARM_RESET'].includes(type);
 export function check(ok, status = 400, message = 'Permintaan tidak valid') {
   if (!ok) throw Object.assign(new Error(message), { status });
 }
@@ -70,6 +72,12 @@ export function blocked(t, type) {
   if (!t?.clockSynced) return 'Jam perangkat belum sinkron';
   if (!c?.[types[type]]) return 'Kapabilitas belum diverifikasi';
   if (type === 'OUTPUT_STOP') return null;
+  if (type === 'VALVE_CLOSE')
+    return t.outputs.relayEnergized === false ? 'Katup sudah diperintahkan tutup' : null;
+  if (type === 'ALARM_RESET') {
+    if (t.gas.detected || t.flame.detected) return 'Gas atau api masih terdeteksi';
+    return !t.alarm && t.outputs.relayEnergized ? 'Katup sudah diperintahkan buka' : null;
+  }
   if (t.alarm) return 'Alarm masih terkunci';
   if (t.gas.health !== 'ready' || t.flame.health !== 'ready') return 'Sensor belum siap';
   if (!c.benchMode || !c.benchArmed) return 'Mode uji belum diaktifkan di alat';
@@ -439,8 +447,8 @@ export class Guard {
     if (this.reconcile) return 'Menunggu telemetri baru';
     if (this.last.clockSynced && Math.abs(this.now() - Date.parse(this.last.sampledAt)) >= 6000)
       return 'Jam atau sampel tidak terkini';
-    if (this.last.storageFault && type !== 'OUTPUT_STOP') return 'Penyimpanan perangkat bermasalah';
-    if (this.active && type !== 'OUTPUT_STOP') return 'Alarm masih terkunci';
+    if (this.last.storageFault && type !== 'OUTPUT_STOP' && !valve(type)) return 'Penyimpanan perangkat bermasalah';
+    if (this.active && type !== 'OUTPUT_STOP' && !valve(type)) return 'Alarm masih terkunci';
     return blocked(this.last, type);
   }
   submit({ requestId, type }, name) {

@@ -122,9 +122,17 @@ class Monitor extends StatelessWidget {
         ),
         (
           Icons.toggle_off_outlined,
-          'Keluaran relay',
-          stale ? 'Belum diketahui' : relay(out),
-          stale ? 'Terakhir · ${relay(out)}' : 'Posisi katup tidak terukur',
+          hasValve(t) ? 'Katup' : 'Keluaran relay',
+          stale
+              ? 'Belum diketahui'
+              : hasValve(t)
+              ? valveState(out)
+              : relay(out),
+          stale
+              ? 'Terakhir · ${hasValve(t) ? valveState(out) : relay(out)}'
+              : hasValve(t)
+              ? 'Perintah relay, posisi tidak diukur'
+              : 'Posisi katup tidak terukur',
           const Color(0xffc6b5ff),
         ),
       ];
@@ -275,6 +283,8 @@ class Monitor extends StatelessWidget {
                 ? 'Pemantau · hanya baca'
                 : store.stale
                 ? 'Kontrol tidak tersedia'
+                : hasValve(t)
+                ? 'Kontrol katup di halaman perangkat'
                 : store.data['controls']['BUZZER_TEST'] ?? 'Uji meja tersedia',
           ),
         ]),

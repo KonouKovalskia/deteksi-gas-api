@@ -5,6 +5,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, extname, sep } from 'node:path';
 import { Guard, check, validId } from './guard.js';
 import { Simulator } from './simulator.js';
+import { httpBridge } from './esp32.js';
+import { connectNeon, restore, autoBackup } from './backup.js';
 import { config, mqttBridge, deliver, sender, owned, subscribe, pushStatus } from './channels.js';
 
 const base = fileURLToPath(new URL('..', import.meta.url));
@@ -81,7 +83,7 @@ export async function createApp({
   const port = render ? Number(env.PORT || 10000) : Number(url.port) || (secure ? 443 : 80);
   check(Number.isInteger(port) && port > 0 && port <= 65535, 500, 'PORT tidak valid');
   check(
-    url.origin === origin && (secure || (sim && host === '127.0.0.1' && url.hostname === '127.0.0.1')),
+    url.origin === origin && (secure || ((sim || env.KUNCI_ALAT) && host === '127.0.0.1' && url.hostname === '127.0.0.1')),
     500,
     'Gunakan HTTPS untuk LAN/live',
   );
@@ -95,17 +97,22 @@ export async function createApp({
   const prefix = sim ? 'SIM_' : 'LIVE_';
   const operator = env[prefix + 'OPERATOR_PASSWORD'] || (sim && !secure ? 'operator-demo' : null);
   const viewer = env[prefix + 'VIEWER_PASSWORD'] || (sim && !secure ? 'pemantau-demo' : null);
+  const viewerOptional = !sim && !!env.KUNCI_ALAT;
   check(
     operator &&
-      viewer &&
+      (viewer || viewerOptional) &&
       operator !== viewer &&
-      ((sim && !secure) || Math.min(operator.length, viewer.length) >= 14),
+      ((sim && !secure) || [operator, viewer].every((p) => !p || p.length >= 14)),
     500,
     'Konfigurasi akun diperlukan',
   );
   g.run('DELETE FROM sessions');
   account(g, 'operator', operator);
-  account(g, 'pemantau', viewer);
+  if (viewer) account(g, 'pemantau', viewer);
+  else {
+    g.run("DELETE FROM subscriptions WHERE name='pemantau'");
+    g.run("DELETE FROM accounts WHERE name='pemantau'");
+  }
   const send = await sender(g, c);
   // Populate a fresh demo with deterministic synthetic history, using normal ingestion.
   const seed = sim && !g.last;
@@ -119,7 +126,8 @@ export async function createApp({
     }
     g.now = now;
   }
-  const stopMqtt = sim ? null : await mqttBridge(g, c);
+  const device = !sim && env.KUNCI_ALAT ? httpBridge(g, env.KUNCI_ALAT) : null;
+  const stopMqtt = sim || device ? null : await mqttBridge(g, c);
   const streams = new Set(),
     limits = new Map(),
     nonce = token();
@@ -194,6 +202,11 @@ export async function createApp({
         get = m === 'GET',
         post = m === 'POST',
         del = m === 'DELETE';
+      if (device && post && target.pathname === '/api/alat') {
+        const reply = device(req.headers['x-kunci-alat'], provided ?? (await bodyOf(req)));
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(reply);
+      }
       if (!target.pathname.startsWith('/api/')) {
         check(get, 405);
         if (preview && ['/Inter-Variable.ttf', '/IBMPlexMono-Regular.ttf'].includes(target.pathname))
@@ -438,18 +451,28 @@ export async function createApp({
 }
 export async function start() {
   const demo = process.argv.includes('--demo');
-  const env = demo ? {} : process.env;
+  const env = demo ? {} : { ...process.env };
+  if (env.KUNCI_ALAT) {
+    env.MODE ||= 'live';
+    env.ORIGIN ||= env.RENDER_EXTERNAL_URL;
+    env.LIVE_OPERATOR_PASSWORD ||= env.PASSWORD_ADMIN;
+  }
+  const neon = env.RENDER === 'true' && env.MODE === 'live' && env.DATABASE_URL;
   if (demo && process.env.RENDER === 'true') throw new Error('Demo lokal tidak tersedia di Render');
-  if (!demo && env.RENDER === 'true' && env.MODE === 'live')
-    check(env.DATA_DIR && existsSync(env.DATA_DIR), 500, 'Pasang disk persisten di DATA_DIR');
+  if (!demo && env.RENDER === 'true' && env.MODE === 'live' && !neon)
+    check(env.DATA_DIR && existsSync(env.DATA_DIR), 500, 'Isi DATABASE_URL atau pasang disk persisten di DATA_DIR');
   const stateDir = resolve(base, env.DATA_DIR || 'state');
   mkdirSync(stateDir, { recursive: true });
+  const file = resolve(stateDir, env.MODE === 'live' ? 'live.sqlite' : 'sim.sqlite');
+  const pool = neon ? await connectNeon(neon) : null;
+  if (pool) await restore(pool, file);
   const app = await createApp({
     env,
     demo,
     builtin: demo && !existsSync(resolve(base, 'node_modules/fastify/package.json')),
-    file: resolve(stateDir, env.MODE === 'live' ? 'live.sqlite' : 'sim.sqlite'),
+    file,
   });
+  const stopBackup = pool ? autoBackup(app.g, pool, file) : null;
   await app.listen();
   console.log(
     'LPG Guard · ' +
@@ -459,7 +482,9 @@ export async function start() {
       (app.preview ? ' · Pratinjau lokal' : ''),
   );
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
+    await stopBackup?.();
     await app.close();
+    await pool?.end();
     process.exit(0);
   });
 }

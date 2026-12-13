@@ -44,6 +44,10 @@ class _Device extends State<Device> {
     if (reason(type) != null) return;
     final impact = type == 'BUZZER_TEST'
         ? 'Buzzer berbunyi maksimal 2 detik.'
+        : type == 'VALVE_CLOSE'
+        ? 'Relay memerintahkan katup menutup. Alarm tidak dibunyikan.'
+        : type == 'ALARM_RESET'
+        ? 'Alarm berhenti dan relay memerintahkan katup membuka. Pastikan area sudah aman.'
         : type == 'RELAY_TEST'
         ? 'Relay uji aktif maksimal 1 detik.'
         : 'Keluaran uji berhenti dan terkunci sampai tindakan lokal. Buzzer alarm tetap aktif.';
@@ -53,7 +57,7 @@ class _Device extends State<Device> {
         scrollable: true,
         title: Text(label(type)),
         content: Text(
-          '$source · ${store.data['deviceId']} · ${store.data['location']}\n\n$impact\n\nKhusus meja tanpa gas dan tanpa beban, atau indikator tegangan rendah terverifikasi.',
+          '$source · ${store.data['deviceId']} · ${store.data['location']}\n\n$impact${hasValve(store.t) ? '' : '\n\nKhusus meja tanpa gas dan tanpa beban, atau indikator tegangan rendah terverifikasi.'}',
         ),
         actions: [
           TextButton(
@@ -99,6 +103,7 @@ class _Device extends State<Device> {
   @override
   Widget build(BuildContext context) {
     final t = store.t, c = store.data['command'], o = t?['outputs'];
+    final valve = hasValve(t);
     final diagnostic = box(
       col([
         flow([const Icon(Icons.sensors, color: blue), title('Diagnostik')]),
@@ -118,9 +123,11 @@ class _Device extends State<Device> {
             'Firmware ${t['firmwareVersion'] ?? '—'} · Konfigurasi ${t['configRevision'] ?? '—'} · RSSI ${t['rssiDbm'] ?? '—'} dBm',
           ),
           note(
-            'Uptime ${(t['uptimeMs'] ?? 0) ~/ 1000} dtk · Jam ${t['clockSynced'] == true ? 'sinkron' : 'belum sinkron'}',
+            valve
+                ? 'Sesi ${(t['uptimeMs'] ?? 0) ~/ 1000} dtk · Waktu dicatat server'
+                : 'Uptime ${(t['uptimeMs'] ?? 0) ~/ 1000} dtk · Jam ${t['clockSynced'] == true ? 'sinkron' : 'belum sinkron'}',
           ),
-          if (!store.stale)
+          if (!store.stale && !valve)
             note(
               'Mode meja ${t['capabilities']['benchMode'] == true ? 'aktif' : 'nonaktif'} · Izin lokal ${t['capabilities']['benchArmed'] == true ? 'aktif' : 'terkunci'}',
             ),
@@ -148,7 +155,10 @@ class _Device extends State<Device> {
     );
     final controls = box(
       col([
-        flow([const Icon(Icons.tune, color: mint), title('Kontrol meja')]),
+        flow([
+          const Icon(Icons.tune, color: mint),
+          title(valve ? 'Kontrol katup' : 'Kontrol meja'),
+        ]),
         small,
         if (c != null) ...[
           txt(
@@ -159,7 +169,7 @@ class _Device extends State<Device> {
             '${c['name']} · ${clock(c['issuedAt'])} WIB · ${c['reason'] ?? 'Menunggu perangkat'}',
           ),
           if (c['status'] == 'APPLIED' &&
-              c['type'] != 'OUTPUT_STOP' &&
+              ['BUZZER_TEST', 'RELAY_TEST'].contains(c['type']) &&
               !store.stale &&
               o?['buzzer'] == 'off' &&
               o?['relayEnergized'] == false &&
@@ -168,24 +178,33 @@ class _Device extends State<Device> {
             note('Telemetri terakhir · keluaran uji selesai'),
           gap,
         ],
-        for (final type in ['BUZZER_TEST', 'RELAY_TEST', 'OUTPUT_STOP']) ...[
+        for (final type
+            in valve
+                ? ['VALVE_CLOSE', 'ALARM_RESET']
+                : ['BUZZER_TEST', 'RELAY_TEST', 'OUTPUT_STOP']) ...[
           flow([
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 side: BorderSide(
                   color: reason(type) != null
                       ? line
-                      : type == 'OUTPUT_STOP'
+                      : ['OUTPUT_STOP', 'VALVE_CLOSE'].contains(type)
                       ? coral.withAlpha(120)
                       : mint.withAlpha(105),
                 ),
                 minimumSize: const Size(48, 48),
-                foregroundColor: type == 'OUTPUT_STOP' ? coral : mint,
+                foregroundColor: ['OUTPUT_STOP', 'VALVE_CLOSE'].contains(type)
+                    ? coral
+                    : mint,
               ),
               onPressed: reason(type) == null ? () => command(type) : null,
               icon: Icon(
                 type == 'OUTPUT_STOP'
                     ? Icons.stop_circle_outlined
+                    : type == 'VALVE_CLOSE'
+                    ? Icons.lock_outline
+                    : type == 'ALARM_RESET'
+                    ? Icons.lock_open_outlined
                     : type == 'BUZZER_TEST'
                     ? Icons.volume_up_outlined
                     : Icons.toggle_off_outlined,
@@ -198,6 +217,10 @@ class _Device extends State<Device> {
               note(
                 type == 'OUTPUT_STOP'
                     ? 'Mengunci uji hingga tindakan lokal'
+                    : type == 'VALVE_CLOSE'
+                    ? 'Tanpa membunyikan alarm'
+                    : type == 'ALARM_RESET'
+                    ? 'Hanya saat gas dan api sudah tidak terdeteksi'
                     : type == 'BUZZER_TEST'
                     ? 'Maksimal 2 detik'
                     : 'Maksimal 1 detik',
@@ -210,11 +233,12 @@ class _Device extends State<Device> {
     return col([
       flow([
         title('Perangkat'),
-        action(
-          'Wi-Fi ESP32',
-          () => go('/perangkat?tab=wifi'),
-          icon: Icons.wifi,
-        ),
+        if (!valve)
+          action(
+            'Wi-Fi ESP32',
+            () => go('/perangkat?tab=wifi'),
+            icon: Icons.wifi,
+          ),
         action(
           'Notifikasi',
           () => go('/perangkat?tab=notifikasi'),

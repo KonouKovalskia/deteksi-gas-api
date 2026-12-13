@@ -21,6 +21,7 @@
   "dependencies": {
     "fastify": "5.12.9",
     "mqtt": "5.16.0",
+    "pg": "8.23.1",
     "web-push": "3.6.7"
   }
 }

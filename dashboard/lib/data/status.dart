@@ -65,7 +65,7 @@ const labels = {
   'ALARM_CAUSE_ADDED': 'Pemicu bertambah',
   'TRIGGER_CHANGED': 'Pemicu berubah',
   'SIGNAL_CLEARED': 'Pemicu reda',
-  'RECOVERED_LOCAL': 'Pemeriksaan lokal selesai',
+  'RECOVERED_LOCAL': 'Alarm selesai',
   'ACK': 'Sudah dilihat',
   'ONLINE': 'Perangkat terhubung',
   'OFFLINE': 'Perangkat terputus',
@@ -82,6 +82,8 @@ const labels = {
   'BUZZER_TEST': 'Uji buzzer',
   'RELAY_TEST': 'Uji relay',
   'OUTPUT_STOP': 'Hentikan keluaran uji',
+  'VALVE_CLOSE': 'Tutup katup',
+  'ALARM_RESET': 'Reset alarm dan buka katup',
   'gas': 'Gas',
   'flame': 'Api',
   'alarm': 'Alarm',
@@ -92,6 +94,12 @@ const labels = {
   'warming': 'Pemanasan',
   'fault': 'Gangguan',
 };
+bool hasValve(Json? t) => t?['capabilities']?['valve'] == true;
+String valveState(dynamic o) => o?['relayEnergized'] == null
+    ? 'Belum diketahui'
+    : o['relayEnergized']
+    ? 'Terbuka'
+    : 'Tertutup';
 String label(dynamic v) => labels[v] ?? v?.toString() ?? '—';
 String commandState(Json c, DateTime now) =>
     c['status'] == 'PENDING' &&
