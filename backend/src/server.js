@@ -102,7 +102,7 @@ export async function createApp({
     operator &&
       (viewer || viewerOptional) &&
       operator !== viewer &&
-      ((sim && !secure) || [operator, viewer].every((p) => !p || p.length >= 14)),
+      ((sim && !secure) || [operator, viewer].every((p) => !p || p.length >= 12)),
     500,
     'Konfigurasi akun diperlukan',
   );
@@ -455,7 +455,8 @@ export async function start() {
   if (env.KUNCI_ALAT) {
     env.MODE ||= 'live';
     env.ORIGIN ||= env.RENDER_EXTERNAL_URL;
-    env.LIVE_OPERATOR_PASSWORD ||= env.PASSWORD_ADMIN;
+    env.LIVE_OPERATOR_PASSWORD ||= 'operator-demo';
+    env.LIVE_VIEWER_PASSWORD ||= 'pemantau-demo';
   }
   const neon = env.RENDER === 'true' && env.MODE === 'live' && env.DATABASE_URL;
   if (demo && process.env.RENDER === 'true') throw new Error('Demo lokal tidak tersedia di Render');

@@ -6,19 +6,18 @@ Dashboard Pemrograman Platform IoT untuk satu ESP32. Jalur yang dapat langsung d
 
 ESP32 dengan `deteksi_gas_web.ino` mengirim data ke `POST /api/alat` memakai header `X-Kunci-Alat`. Server menerjemahkannya ke format LPG Guard, jadi broker MQTT tidak diperlukan. Dashboard bisa menutup katup, mereset alarm, dan membuka katup lagi. Server menolak reset selama gas atau api masih terdeteksi.
 
-Render cukup memakai paket gratis dengan tiga variabel:
+Render cukup memakai paket gratis dengan dua variabel:
 
 | Variabel | Isi |
 |---|---|
 | `DATABASE_URL` | Alamat Neon |
 | `KUNCI_ALAT` | Minimal 16 karakter, sama dengan di `.ino` |
-| `PASSWORD_ADMIN` | Minimal 14 karakter, untuk akun `operator` |
 
-Build command `npm install`, start command `npm start`, health check `/healthz`. `ORIGIN` mengikuti `RENDER_EXTERNAL_URL`. Isi `LIVE_VIEWER_PASSWORD` kalau butuh akun `pemantau` yang hanya bisa melihat.
+Build command `npm install`, start command `npm start`, health check `/healthz`. `ORIGIN` mengikuti `RENDER_EXTERNAL_URL`. Untuk sementara akunnya `operator` / `operator-demo` dan `pemantau` / `pemantau-demo`. Sandi ini mudah ditebak, jadi ganti lewat `LIVE_OPERATOR_PASSWORD` dan `LIVE_VIEWER_PASSWORD` (minimal 12 karakter) sebelum dipakai di luar tes.
 
 Server bekerja dengan SQLite dan menyimpan salinannya ke tabel `cadangan_guard` di Neon: beberapa detik setelah ada kejadian, tiap 5 menit saat ada data baru, dan saat server berhenti. Salinan memuat insiden, kejadian, perintah, langganan notifikasi, dan sampel 15 menit terakhir. Kalau server mati mendadak, kejadian beberapa detik terakhir bisa hilang. Jalankan hanya satu instans.
 
-Coba di laptop dengan `.env.local` berisi `KUNCI_ALAT` dan `PASSWORD_ADMIN`:
+Coba di laptop dengan `.env.local` berisi `KUNCI_ALAT`:
 
     npm install
     npm start
@@ -62,7 +61,7 @@ Satu kali persiapan memakai kabel USB data. Saat presentasi ESP32 memakai adapto
 Bagian ini untuk mode simulasi atau MQTT. Untuk ESP32 lewat HTTPS, ikuti bagian di atas.
 
 - Dari root repo jalankan `npm ci` lalu `npm start` pada Node.js 22.20.0 atau versi kompatibel. Instalasi root memasang dependensi terkunci dari `backend`. Rilis ini membawa hasil Flutter Web. Bila mengubah kode Flutter, bangun ulang dan sertakan perubahan `dashboard/build/web` pada rilis. Health check Render memakai `/healthz` dan hanya menunjukkan proses HTTP hidup.
-- Di Render atur `MODE=sim` untuk pratinjau, `ORIGIN` ke URL HTTPS layanan persis tanpa garis miring akhir, `SIM_OPERATOR_PASSWORD` dan `SIM_VIEWER_PASSWORD` minimal 14 karakter dan berbeda. Variabel `RENDER=true` dan `PORT` disediakan platform. Jangan gunakan akun demo di internet. HTTPS dihentikan di proksi Render. Server memeriksa Host dan protokol, lalu memasang cookie Secure.
+- Di Render atur `MODE=sim` untuk pratinjau, `ORIGIN` ke URL HTTPS layanan persis tanpa garis miring akhir, `SIM_OPERATOR_PASSWORD` dan `SIM_VIEWER_PASSWORD` minimal 12 karakter dan berbeda. Variabel `RENDER=true` dan `PORT` disediakan platform. Jangan gunakan akun demo di internet. HTTPS dihentikan di proksi Render. Server memeriksa Host dan protokol, lalu memasang cookie Secure.
 - Untuk `MODE=live`, pasang penyimpanan persisten, tetapkan `DATA_DIR` ke direktori mount yang sudah ada, misalnya `/var/data`. Jalankan satu instans dengan disk SQLite. Layanan yang berhenti saat idle tidak cocok untuk pemantauan terus-menerus. Basis data Neon milik versi lama tidak dimigrasi. Alihkan trafik hanya setelah menguji perangkat dan pemulihan data.
 - Masukkan konfigurasi `LIVE_` seperti di `backend/.env.example` melalui pengaturan privat. Gunakan alamat broker yang dapat dicapai server dan ESP32, dengan verifikasi sertifikat. Simpan CA sebagai secret file dan atur `LIVE_MQTT_CA` ke path berkas di server. Jangan menyalin `backend/.env` atau `private.h` ke Git. Kredensial contoh saja yang masuk distribusi.
 
