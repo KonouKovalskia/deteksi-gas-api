@@ -36,6 +36,7 @@ async function guardRequest(path, method = 'GET', data = {}) {
   if (!r.ok) throw Object.assign(new Error(v.error || 'Permintaan gagal'), { status: r.status });
   if (path === '/session') {
     guardSession = v;
+    syncBuzzerPanel();
     if (!v.name && audioCtx) {
       audioCtx.close().catch(() => {});
       audioCtx = undefined;
@@ -43,6 +44,91 @@ async function guardRequest(path, method = 'GET', data = {}) {
   }
   return v;
 }
+
+let buzzerPanel, buzzerBusy = false, buzzerOperator = null;
+function syncBuzzerPanel() {
+  const session = guardSession;
+  if (session.role !== 'operator' || session.source !== 'ESP32') {
+    buzzerPanel?.remove();
+    buzzerPanel = null;
+    buzzerOperator = null;
+    return;
+  }
+  if (!document.body || buzzerBusy || buzzerOperator === session) return;
+  buzzerOperator = session;
+  const path = '/devices/' + session.deviceId + '/buzzer';
+  let card, button, status;
+  function show(s) {
+    if (guardSession !== session) return;
+    if (!s.supported || !s.alarm) {
+      buzzerPanel?.remove();
+      buzzerPanel = card = null;
+      return;
+    }
+    if (!card) {
+      card = document.createElement('section');
+      buzzerPanel = card;
+      card.setAttribute('aria-label', 'Buzzer perangkat');
+      card.style.cssText = 'position:fixed;z-index:20;right:16px;bottom:72px;max-width:calc(100vw - 32px);padding:12px;border:1px solid #455660;border-radius:12px;color:#edf6f4;background:#152024;font:14px system-ui;box-shadow:0 4px 16px #0005';
+      button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Hentikan buzzer';
+      button.style.cssText = 'padding:8px 12px;border:0;border-radius:8px;cursor:pointer;font:inherit;color:#102420;background:#aee5d2';
+      status = document.createElement('div');
+      status.setAttribute('role', 'status');
+      status.style.marginTop = '6px';
+      button.addEventListener('click', stop);
+      card.append(button, status);
+      document.body.append(card);
+    }
+    button.disabled = !s.ready || s.muted || s.pending || buzzerBusy;
+    status.textContent = !s.online ? 'ESP32 terputus' :
+      s.muted ? 'ESP32 mengonfirmasi buzzer berhenti' :
+      s.pending ? 'Menunggu konfirmasi ESP32…' :
+      s.ready ? 'Buzzer perangkat aktif' : 'Menunggu pembacaan gas stabil';
+  }
+  async function refresh() {
+    if (guardSession !== session) return;
+    try {
+      show(await guardRequest(path));
+    } catch {
+      if (card && guardSession === session) {
+        button.disabled = true;
+        status.textContent = 'Status buzzer tidak tersedia';
+      }
+    }
+  }
+  async function stop() {
+    if (buzzerBusy || guardSession !== session) return;
+    buzzerBusy = true;
+    button.disabled = true;
+    try {
+      const response = await guardRequest(path, 'POST');
+      show(response);
+      const deadline = Date.now() + 10000;
+      while (guardSession === session && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const current = await guardRequest(path);
+        show(current);
+        if (current.muted || !current.pending) break;
+      }
+    } catch (e) {
+      if (card && guardSession === session) status.textContent = e.message;
+    } finally {
+      buzzerBusy = false;
+      if (card && guardSession === session && !status.textContent.includes('berhenti'))
+        status.textContent = 'Perintah belum terkonfirmasi. Periksa status ESP32.';
+      setTimeout(refresh, 2000);
+    }
+  }
+  if (buzzerPanel) buzzerPanel.remove();
+  refresh();
+  const timer = setInterval(() => {
+    if (guardSession !== session) clearInterval(timer);
+    else if (!buzzerBusy) refresh();
+  }, 3000);
+}
+
 function guardClose() {
   guardEvents?.close();
   guardEvents = null;
