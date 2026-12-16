@@ -299,6 +299,13 @@ export async function createApp({
         check(user.name === 'operator', 403, 'Khusus operator');
       }
       const d = '/devices/' + g.device;
+      if (device && path === d + '/buzzer') {
+        operatorOnly();
+        if (get) return json(device.buzzer.status());
+        check(post, 405);
+        exact(b);
+        return json(device.buzzer.request(), 202);
+      }
       if (path === d + '/snapshot' && get) return json(g.snapshot());
       if (path === d + '/stream' && get) {
         res.writeHead(200, {

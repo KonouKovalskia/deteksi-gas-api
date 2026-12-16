@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { check, iso } from './guard.js';
+import { benchBuzzer } from './bench-buzzer.js';
 
 const sha = (s) => createHash('sha256').update(String(s)).digest();
 const names = { VALVE_CLOSE: 'tutup', ALARM_RESET: 'reset' };
@@ -11,6 +12,7 @@ export function httpBridge(g, key) {
   check(!g.sim && typeof key === 'string' && key.length >= 16, 500, 'KUNCI_ALAT minimal 16 karakter');
   let bootId, linkId, seq, startedAt, warming, lastMode;
   let number = 0, pending = null;
+  const buzzer = benchBuzzer(() => g.now());
   g.pathReady = true;
 
   function connect() {
@@ -24,7 +26,7 @@ export function httpBridge(g, key) {
     number = Math.max(number + 1, Math.floor(g.now() / 1000));
     pending = { number, wire };
   };
-  const accept = (p) => {
+  const accept = (p, viaWifi = false) => {
     // New detector frames intentionally use ack=-1; an older backend rejects
     // them instead of treating a detector as a remotely controllable valve.
     check(p && typeof p === 'object', 400, 'data tidak valid');
@@ -46,14 +48,22 @@ export function httpBridge(g, key) {
     check(!(monitor && detector), 400, 'mode bertentangan');
     if (detector) {
       const health = ['ready', 'warming', 'unknown', 'fault'];
+      const gasOnly = p.gasOnlyBench === true;
+      const muted = p.benchBuzzerMuted === true;
+      const readyToSilence = p.benchBuzzerReady === true;
+      check(['gasOnlyBench', 'benchBuzzerMuted', 'benchBuzzerReady'].every(
+        (k) => p[k] === undefined || typeof p[k] === 'boolean'), 400);
+      check(!(muted || readyToSilence) || (gasOnly && p.gasHealth === 'ready' &&
+        !p.storageFault && p.alarmGas && !p.alarmApi && !p.adaGas && !p.adaApi), 400);
       check(health.includes(p.gasHealth) && health.includes(p.flameHealth) &&
         typeof p.storageFault === 'boolean' && typeof p.localReset === 'boolean' &&
         typeof p.buzzerOn === 'boolean' && p.valveTutup && p.ack === 0 && !p.berhasil &&
         p.pemanasan === (p.gasHealth === 'warming') &&
         (!p.adaGas || p.gasHealth === 'ready') && (!p.adaApi || p.flameHealth === 'ready') &&
-        (!p.localReset || (!p.storageFault && p.gasHealth === 'ready' && p.flameHealth === 'ready' &&
+        (!p.localReset || (!p.storageFault && p.gasHealth === 'ready' &&
+          (p.flameHealth === 'ready' || (gasOnly && !g.active?.causes.includes('flame'))) &&
           !p.alarmGas && !p.alarmApi && !p.adaGas && !p.adaApi)) &&
-        p.buzzerOn === (p.alarmGas || p.alarmApi),
+        p.buzzerOn === ((p.alarmGas || p.alarmApi) && !muted),
         400, 'data detektor tidak valid');
     }
     const mode = detector ? 'detector' : monitor ? 'monitor' : 'legacy';
@@ -115,7 +125,8 @@ export function httpBridge(g, key) {
         outputStop: false, valveFeedback: false, valve: !monitor && !detector,
       },
     });
-    if (monitor || detector) return '0';
+    const silence = buzzer.observe(viaWifi ? p : {}, linkId);
+    if (monitor || detector) return silence;
     if (pending && (g.latest?.commandId !== pending.wire.commandId ||
       g.latest.status !== 'PENDING' || Date.parse(pending.wire.expiresAt) <= g.now())) {
       if (g.latest?.status !== 'PENDING') pending = null;
@@ -125,9 +136,10 @@ export function httpBridge(g, key) {
   };
   return {
     accept,
+    buzzer,
     post(given, p) {
       check(timingSafeEqual(sha(given || ''), sha(key)), 401, 'kunci salah');
-      return accept(p);
+      return accept(p, true);
     },
   };
 }
