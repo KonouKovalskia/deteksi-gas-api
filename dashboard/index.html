@@ -45,16 +45,23 @@
     <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.4 0 10 7 10 7a17.6 17.6 0 0 1-2.16 3.19M6.61 6.61A13.5 13.5 0 0 0 2 11s3.6 7 10 7a9.7 9.7 0 0 0 5.39-1.61M2 2l20 20M9.88 9.88a3 3 0 0 0 4.24 4.24"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   </svg>
 
   <!-- ================= LOGIN ================= -->
   <div id="login-view" class="login" hidden>
     <section class="login-hero">
       <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="login-ghost" aria-hidden="true">SIAGA</div>
       <div class="login-hero-inner">
-        <div class="brand brand-light">
-          <img class="brand-mark" src="/logo.svg" alt="" width="52" height="52">
-          <span class="brand-word">LPG<strong>GUARD</strong></span>
+        <div class="login-top">
+          <div class="brand brand-light">
+            <img class="brand-mark" src="/logo.svg" alt="" width="56" height="56">
+            <span class="brand-word">LPG<strong>GUARD</strong></span>
+          </div>
+          <button type="button" class="round-btn login-theme" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema"><svg><use href="#i-moon"/></svg></button>
         </div>
         <p class="hero-kicker">Panel pemantau gas &amp; api</p>
         <h1 class="login-title">Waspada gas.<br><span>Tenang kendali.</span></h1>
@@ -73,16 +80,20 @@
             <span><strong>Atur Wi-Fi tanpa laptop</strong><small>Hotspot LPG-Guard-Setup langsung dari HP.</small></span>
           </li>
         </ul>
+        <div class="login-preview" aria-hidden="true">
+          <span class="preview-ico"><svg><use href="#i-shield"/></svg></span>
+          <span class="preview-text"><strong>Zona aman · LPG Guard berjaga</strong><small>ESP32 · MQ-2 + KY-026 · Buzzer &amp; katup siap</small></span>
+          <span class="preview-pulse"></span>
+        </div>
       </div>
     </section>
     <section class="login-panel">
       <form id="login-form" class="login-card" novalidate>
-        <div class="brand login-card-brand">
-          <img class="brand-mark" src="/logo.svg" alt="" width="46" height="46">
-          <span class="brand-word">LPG<strong>GUARD</strong></span>
+        <div class="login-card-head">
+          <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-lock"/></svg></span> Akses panel</span>
+          <h2>Masuk</h2>
+          <p class="login-note">Pilih peran, lalu masukkan kata sandi.</p>
         </div>
-        <h2>Masuk</h2>
-        <p class="login-note">Gunakan akun operator atau pemantau.</p>
         <div id="login-demo" class="demo-box" hidden>
           <strong>Mode demo lokal</strong>
           <span>Klik salah satu akun untuk mengisi otomatis:</span>
@@ -91,20 +102,36 @@
             <button type="button" class="mini-pill" data-demo-user="pemantau" data-demo-pass="pemantau-demo">Pemantau</button>
           </div>
         </div>
-        <label class="pill-field" for="login-username">
+        <div class="login-role" role="group" aria-label="Pilih peran akun">
+          <button type="button" class="role-chip is-active" data-login-role="operator" aria-pressed="true">
+            <span class="eyebrow-ico tone-mint"><svg><use href="#i-shield"/></svg></span>
+            <span><strong>Operator</strong><small>Bisa mengontrol</small></span>
+          </button>
+          <button type="button" class="role-chip" data-login-role="pemantau" aria-pressed="false">
+            <span class="eyebrow-ico tone-sky"><svg><use href="#i-eye"/></svg></span>
+            <span><strong>Pemantau</strong><small>Hanya melihat</small></span>
+          </button>
+        </div>
+        <label class="field-label" for="login-username">Nama pengguna</label>
+        <div class="pill-field">
           <svg><use href="#i-user"/></svg>
-          <span class="sr-only">Nama pengguna</span>
-          <input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Nama pengguna" required>
-        </label>
-        <label class="pill-field" for="login-password">
+          <input id="login-username" name="username" value="operator" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Nama pengguna" required>
+        </div>
+        <label class="field-label" for="login-password">Kata sandi</label>
+        <div class="pill-field pill-field-password">
           <svg><use href="#i-lock"/></svg>
-          <span class="sr-only">Kata sandi</span>
-          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Kata sandi" required>
-        </label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Masukkan kata sandi" required>
+          <button type="button" class="pill-eye" id="toggle-password" aria-label="Tampilkan kata sandi" title="Tampilkan kata sandi" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+        </div>
+        <p id="caps-hint" class="caps-hint" hidden>Huruf besar (Caps Lock) sedang aktif.</p>
         <p id="login-error" class="form-error" role="alert" hidden></p>
-        <button id="login-submit" type="submit" class="btn btn-accent btn-block btn-lg">Masuk</button>
+        <button id="login-submit" type="submit" class="btn btn-accent btn-block btn-lg login-submit"><span>Masuk ke panel</span><svg><use href="#i-arrow-right"/></svg></button>
         <p class="login-coldstart" id="login-coldstart" hidden>Jika server baru dibuka (Render gratis), tunggu ±1 menit untuk bangun lalu coba masuk lagi.</p>
-        <p class="login-foot">LPG Guard · Prototipe tugas Pemrograman Platform IoT</p>
+        <div class="login-help">
+          <span class="login-help-ico"><svg><use href="#i-bell"/></svg></span>
+          <p><strong>Banyak orang bisa memantau.</strong> Operator dapat mematikan buzzer &amp; mengatur katup; pemantau hanya melihat status dan notifikasi.</p>
+        </div>
+        <p class="login-foot">LPG Guard v2.2 · Prototipe tugas Pemrograman Platform IoT</p>
       </form>
     </section>
   </div>

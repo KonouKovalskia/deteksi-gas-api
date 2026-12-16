@@ -381,9 +381,37 @@ async function api(path, options = {}) {
 }
 
 /* ---------- Login & sesi ---------- */
+const DEFAULT_SUBMIT_HTML = '<span>Masuk ke panel</span><svg><use href="#i-arrow-right"/></svg>';
+
+function syncLoginRole(username) {
+  const value = String(username || '').trim().toLowerCase();
+  $$('[data-login-role]').forEach((btn) => {
+    const on = btn.dataset.loginRole === value;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function setPasswordVisible(visible) {
+  passwordInput.type = visible ? 'text' : 'password';
+  const btn = $('#toggle-password');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+  btn.setAttribute('aria-label', visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+  btn.title = visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi';
+  setIcon(btn, visible ? 'i-eye-off' : 'i-eye');
+}
+
 function showLoginError(message) {
   loginError.textContent = message;
   loginError.hidden = false;
+  const card = $('.login-card');
+  if (card) {
+    card.classList.remove('shake');
+    void card.offsetWidth;
+    card.classList.add('shake');
+    setTimeout(() => card.classList.remove('shake'), 430);
+  }
 }
 function clearLoginError() {
   loginError.hidden = true;
@@ -425,6 +453,14 @@ function showLogin() {
   $('#login-coldstart').hidden = Boolean(meta?.demo);
   $('#login-error').hidden = true;
   passwordInput.value = '';
+  if (!usernameInput.value.trim()) usernameInput.value = 'operator';
+  setPasswordVisible(false);
+  syncLoginRole(usernameInput.value);
+  const caps = $('#caps-hint');
+  if (caps) caps.hidden = true;
+  loginSubmit.disabled = false;
+  loginSubmit.classList.remove('is-loading');
+  loginSubmit.innerHTML = DEFAULT_SUBMIT_HTML;
 }
 
 async function enterApp() {
@@ -2145,7 +2181,8 @@ loginForm.addEventListener('submit', async (event) => {
     return;
   }
   loginSubmit.disabled = true;
-  loginSubmit.textContent = 'Memeriksa…';
+  loginSubmit.classList.add('is-loading');
+  loginSubmit.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Memeriksa…</span>';
   try {
     const res = await api('/api/login', { method: 'POST', body: { username, password } });
     session = res.user;
@@ -2155,8 +2192,48 @@ loginForm.addEventListener('submit', async (event) => {
     showLoginError(err.message);
   } finally {
     loginSubmit.disabled = false;
-    loginSubmit.textContent = 'Masuk';
+    loginSubmit.classList.remove('is-loading');
+    loginSubmit.innerHTML = DEFAULT_SUBMIT_HTML;
   }
+});
+
+$$('[data-login-role]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const role = btn.dataset.loginRole;
+    usernameInput.value = role;
+    syncLoginRole(role);
+    clearLoginError();
+    if (meta?.demo) {
+      passwordInput.value = `${role}-demo`;
+      passwordInput.focus();
+    } else {
+      passwordInput.focus();
+    }
+  });
+});
+
+usernameInput.addEventListener('input', () => {
+  syncLoginRole(usernameInput.value);
+  clearLoginError();
+});
+
+$('#toggle-password').addEventListener('click', () => {
+  setPasswordVisible(passwordInput.type === 'password');
+});
+
+passwordInput.addEventListener('keydown', (event) => {
+  const caps = $('#caps-hint');
+  if (!caps) return;
+  if (typeof event.getModifierState === 'function') caps.hidden = !event.getModifierState('CapsLock');
+});
+passwordInput.addEventListener('keyup', (event) => {
+  const caps = $('#caps-hint');
+  if (!caps) return;
+  if (typeof event.getModifierState === 'function') caps.hidden = !event.getModifierState('CapsLock');
+});
+passwordInput.addEventListener('blur', () => {
+  const caps = $('#caps-hint');
+  if (caps) caps.hidden = true;
 });
 
 loginDemo.addEventListener('click', (event) => {
@@ -2164,6 +2241,8 @@ loginDemo.addEventListener('click', (event) => {
   if (!btn) return;
   usernameInput.value = btn.dataset.demoUser;
   passwordInput.value = btn.dataset.demoPass;
+  syncLoginRole(btn.dataset.demoUser);
+  setPasswordVisible(false);
   clearLoginError();
   passwordInput.focus();
 });

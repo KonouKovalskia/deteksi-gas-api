@@ -77,6 +77,7 @@ Di Monitor akan muncul kartu **Mode demo → Coba skenario**. Aktifkan **Gas boc
 
 ## Fitur dashboard
 
+- **Halaman login** — hero gradient dengan teks latar beranimasi, pilih peran **Operator / Pemantau** (username terisi otomatis), tombol lihat/sembunyikan sandi, indikator Caps Lock, animasi loading & error, info cold start Render, dan tombol ganti tema.
 - **Desain** mengikuti bahasa visual referensi: font *Plus Jakarta Sans*, *Barlow Condensed*, *DM Mono*; logo perisai-flame LPG Guard baru; tema gelap `#141719/#202427` dan **tema terang**; **4 palet warna aksen** (Segar, Senja, Samudra, Lavender) yang bisa dipilih di Info atau di bagian bawah Kontrol cepat; kartu radius 28px; hero gradient yang berubah mulus sesuai status dengan teks latar beranimasi (`AMAN` / `BAHAYA` / `PANAS` / `PUTUS`); sidebar desktop dan **dock mobile liquid glass** dengan indikator bulat yang meluncur halus.
 - **Monitor** — hero status besar dengan transisi halus (AMAN / BAHAYA / PEMANASAN / TERPUTUS), teks status fun *“Zona aman · LPG Guard berjaga”*, banner peringatan kontekstual, kartu ringkasan 4 tile (buzzer, katup, gas, api), kartu sensor dengan meter, grafik dengan kontrol **Sensor** (Gas/Api) dan **Rentang** (1/5/15 mnt) yang dipisah jelas + tooltip & statistik, kartu katup gas, kejadian terbaru, dan pintasan.
 - **Notifikasi (ikon lonceng)** — panel notifikasi berisi update terbaru: siapa yang mematikan/menyalakan buzzer atau katup (mis. *“oleh operator melalui dashboard”*), alarm, perangkat online/offline; titik merah penanda belum dibaca; tombol **Bagikan status** (Web Share/clipboard) dan **Semua riwayat**.
@@ -150,7 +151,7 @@ Core: **esp32 by Espressif Systems 4.0.0** — tidak perlu library tambahan.
 
 ## Menjalankan lokal dengan ESP32 asli
 
-1. Salin `.env.example` menjadi `backend/.env`, isi `KUNCI_ALAT` (min 16 karakter), `LIVE_OPERATOR_PASSWORD` (min 8 karakter), opsional `LIVE_VIEWER_PASSWORD`.
+1. Salin `.env.example` menjadi `backend/.env`, isi `KUNCI_ALAT` (min 16 karakter), `LIVE_OPERATOR_PASSWORD` (min 6 karakter), opsional `LIVE_VIEWER_PASSWORD`.
 2. Jalankan `npm start`. Terminal menampilkan alamat lokal dan alamat LAN, mis. `http://192.168.1.20:8787`.
 3. Di dashboard buka **Perangkat → Ganti Wi-Fi ESP32**, lalu di halaman hotspot isi alamat server `http://192.168.1.20:8787` dan `KUNCI_ALAT` yang sama. Untuk kembali ke Render, ulangi dan isi `https://lpg-guard.onrender.com`.
 
@@ -161,7 +162,7 @@ Layanan Render yang ada (`lpg-guard.onrender.com`) cukup di-push dari branch `ma
 - Runtime Node.js >= 22.13, Build `npm install` (tanpa dependensi), Start `npm start`, Health check `/healthz`.
 - Environment:
   - `KUNCI_ALAT` (wajib, min 16 karakter, sama dengan yang dimasukkan di mode setup Wi-Fi)
-  - `LIVE_OPERATOR_PASSWORD` (wajib, min 8 karakter; fallback lama `PASSWORD_ADMIN` didukung)
+  - `LIVE_OPERATOR_PASSWORD` (wajib, min 6 karakter; fallback lama `PASSWORD_ADMIN` didukung). Untuk sandi yang mudah diingat, tambah/ubah variabel ini di Render → Environment, misalnya `lpg12345`, lalu Save Changes (service restart otomatis).
   - `LIVE_VIEWER_PASSWORD` (opsional)
   - `ORIGIN=https://lpg-guard.onrender.com` (opsional)
   - `LOCATION` (opsional, default `Rumah Idaman`), `DEVICE_ID` (opsional, default `esp32-01`)

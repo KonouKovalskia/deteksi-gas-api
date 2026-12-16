@@ -115,8 +115,8 @@ export function createApp({
     operator = String(env.LIVE_OPERATOR_PASSWORD || env.PASSWORD_ADMIN || '');
     viewer = String(env.LIVE_VIEWER_PASSWORD || '');
     if (!operator) fail(500, 'LIVE_OPERATOR_PASSWORD (atau PASSWORD_ADMIN) wajib diisi.');
-    if (operator.length < 8) fail(500, 'Sandi operator minimal 8 karakter.');
-    if (viewer && viewer.length < 8) fail(500, 'Sandi pemantau minimal 8 karakter.');
+    if (operator.length < 6) fail(500, 'Sandi operator minimal 6 karakter.');
+    if (viewer && viewer.length < 6) fail(500, 'Sandi pemantau minimal 6 karakter.');
     if (viewer && viewer === operator) fail(500, 'Sandi operator dan pemantau harus berbeda.');
   }
 
