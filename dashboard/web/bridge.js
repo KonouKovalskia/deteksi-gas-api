@@ -60,16 +60,11 @@ function syncBuzzerPanel() {
   let card, button, status;
   function show(s) {
     if (guardSession !== session) return;
-    if (!s.supported || !s.alarm) {
-      buzzerPanel?.remove();
-      buzzerPanel = card = null;
-      return;
-    }
     if (!card) {
       card = document.createElement('section');
       buzzerPanel = card;
       card.setAttribute('aria-label', 'Buzzer perangkat');
-      card.style.cssText = 'position:fixed;z-index:20;right:16px;bottom:72px;max-width:calc(100vw - 32px);padding:12px;border:1px solid #455660;border-radius:12px;color:#edf6f4;background:#152024;font:14px system-ui;box-shadow:0 4px 16px #0005';
+      card.style.cssText = 'position:fixed;z-index:2147483000;right:16px;bottom:72px;max-width:calc(100vw - 32px);padding:12px;border:1px solid #455660;border-radius:12px;color:#edf6f4;background:#152024;font:14px system-ui;box-shadow:0 4px 16px #0005';
       button = document.createElement('button');
       button.type = 'button';
       button.textContent = 'Hentikan buzzer';
@@ -81,8 +76,12 @@ function syncBuzzerPanel() {
       card.append(button, status);
       document.body.append(card);
     }
-    button.disabled = !s.ready || s.muted || s.pending || buzzerBusy;
-    status.textContent = !s.online ? 'ESP32 terputus' :
+    button.disabled = !s.supported || !s.online || !s.alarm || !s.ready || s.muted || s.pending || buzzerBusy;
+    button.style.opacity = button.disabled ? '0.6' : '1';
+    button.style.cursor = button.disabled ? 'not-allowed' : 'pointer';
+    status.textContent = !s.supported ? 'Menunggu ESP32 dengan firmware kontrol buzzer' :
+      !s.online ? 'ESP32 terputus' :
+      !s.alarm ? 'Tidak ada alarm gas aktif' :
       s.muted ? 'ESP32 mengonfirmasi buzzer berhenti' :
       s.pending ? 'Menunggu konfirmasi ESP32…' :
       s.ready ? 'Buzzer perangkat aktif' : 'Menunggu pembacaan gas stabil';
@@ -122,6 +121,7 @@ function syncBuzzerPanel() {
     }
   }
   if (buzzerPanel) buzzerPanel.remove();
+  show({});
   refresh();
   const timer = setInterval(() => {
     if (guardSession !== session) clearInterval(timer);
