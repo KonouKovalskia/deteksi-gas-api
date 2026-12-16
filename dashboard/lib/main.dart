@@ -17,14 +17,14 @@ part 'monitoring/visual.dart';
 part 'history/history.dart';
 part 'device/device.dart';
 
-const mint = Color(0xff90e7b4),
+const mint = Color(0xff70ebcc),
     blue = Color(0xffa8d2ff),
-    warn = Color(0xffffcc55),
+    warn = Color(0xffffb675),
     coral = Color(0xffff8e85),
-    bg = Color(0xff14181b),
-    panel = Color(0xff202427),
-    line = Color(0xff344049),
-    muted = Color(0xffadb7be),
+    bg = Color(0xff09131e),
+    panel = Color(0xff132332),
+    line = Color(0xff314557),
+    muted = Color(0xffb1c3d2),
     white = Color(0xfff3f6f5);
 const mono = 'IBM Plex Mono', condensed = 'Barlow Condensed';
 final messenger = GlobalKey<ScaffoldMessengerState>();
@@ -188,7 +188,7 @@ Future<void> main() async {
       if (auth.value == true && uri.path == '/masuk') {
         final next = uri.queryParameters['next'] ?? '/';
         return RegExp(
-              r'^/(riwayat(/[\w-]+(\?jenis=kejadian)?)?|perangkat(\?tab=(notifikasi|wifi))?)?$',
+              r'^/(riwayat(/[\w-]+(\?jenis=kejadian)?)?|perangkat(\?tab=(notifikasi|wifi|alarm))?)?$',
             ).hasMatch(next)
             ? next
             : '/';
@@ -228,7 +228,7 @@ Future<void> main() async {
         scaffoldBackgroundColor: bg,
         focusColor: blue.withAlpha(85),
         chipTheme: ChipThemeData(
-          backgroundColor: const Color(0xff262f32),
+          backgroundColor: const Color(0xff1b3041),
           selectedColor: mint,
           side: const BorderSide(color: line),
           shape: const StadiumBorder(),
@@ -254,7 +254,7 @@ Future<void> main() async {
           style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
         ),
         inputDecorationTheme: const InputDecorationTheme(
-          fillColor: Color(0xff171e22),
+          fillColor: Color(0xff0a1826),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.all(Radius.circular(14)),
           ),
