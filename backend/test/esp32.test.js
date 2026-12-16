@@ -134,7 +134,7 @@ test('Server live memakai kunci alat tanpa broker dan tanpa akun pemantau', asyn
       res.on('end', () => ok(JSON.parse(body)));
     }).on('error', fail);
   });
-  assert.deepEqual(health, { ok: true, benchMonitor: 1 });
+  assert.deepEqual(health, { ok: true, benchMonitor: 1, benchDetector: 1 });
   assert.equal(await send('salah', {}), 401);
   assert.equal(await send(key, {}), 400);
   assert.equal(app.g.last, null);
