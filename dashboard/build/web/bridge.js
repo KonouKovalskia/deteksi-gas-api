@@ -45,13 +45,14 @@ async function guardRequest(path, method = 'GET', data = {}) {
   return v;
 }
 
-let buzzerPanel, buzzerBusy = false, buzzerOperator = null;
+let buzzerPanel, buzzerBusy = false, buzzerOperator = null, alarmReset;
 function syncBuzzerPanel() {
   const session = guardSession;
   if (session.role !== 'operator' || session.source !== 'ESP32') {
     buzzerPanel?.remove();
     buzzerPanel = null;
     buzzerOperator = null;
+    alarmReset = null;
     return;
   }
   if (!document.body || buzzerBusy || buzzerOperator === session) return;
@@ -74,6 +75,7 @@ function syncBuzzerPanel() {
       status.style.marginTop = '6px';
       button.addEventListener('click', stop);
       card.append(button, status);
+      alarmReset = createAlarmReset(card, session);
       document.body.append(card);
     }
     button.disabled = !s.supported || !s.online || !s.alarm || !s.ready || s.muted || s.pending || buzzerBusy;
@@ -84,7 +86,9 @@ function syncBuzzerPanel() {
       !s.alarm ? 'Tidak ada alarm gas aktif' :
       s.muted ? 'ESP32 mengonfirmasi buzzer berhenti' :
       s.pending ? 'Menunggu konfirmasi ESP32…' :
+      alarmReset?.gasDetected() ? 'Gas masih terdeteksi. Buzzer tetap aktif.' :
       s.ready ? 'Buzzer perangkat aktif' : 'Menunggu pembacaan gas stabil';
+    alarmReset?.updateBuzzer(s);
   }
   async function refresh() {
     if (guardSession !== session) return;
@@ -122,11 +126,150 @@ function syncBuzzerPanel() {
   }
   if (buzzerPanel) buzzerPanel.remove();
   show({});
+  guardRequest('/devices/' + session.deviceId + '/snapshot')
+    .then((snapshot) => { if (guardSession === session) alarmReset?.updateSnapshot(snapshot); })
+    .catch(() => {});
   refresh();
   const timer = setInterval(() => {
     if (guardSession !== session) clearInterval(timer);
     else if (!buzzerBusy) refresh();
   }, 3000);
+}
+
+
+function resetBlockReason(snapshot, buzzer) {
+  if (!snapshot?.online || snapshot.stale) return 'Menunggu data ESP32 terbaru.';
+  if (!snapshot.incident) return 'Tidak ada alarm yang perlu direset.';
+  const t = snapshot.telemetry;
+  if (t?.firmwareVersion !== 'bench-detector-1.0') return 'Reset ini tersedia untuk firmware detektor meja.';
+  if (t.storageFault) return 'Penyimpanan ESP32 bermasalah. Periksa perangkat.';
+  if (t.gas?.detected === true || t.flame?.detected === true)
+    return 'Gas atau api masih terdeteksi. Reset diblokir.';
+  if (t.gas?.health !== 'ready' || t.gas.detected !== false)
+    return 'Tunggu sensor gas siap.';
+  const benchGasOnly = buzzer?.supported && buzzer.online &&
+    !snapshot.incident.causes?.includes('flame');
+  const flameReady = t.flame?.health === 'ready' && t.flame.detected === false;
+  if (!flameReady && !benchGasOnly) return 'Sensor api belum siap.';
+  if (!flameReady && !buzzer.ready) return 'Tunggu pembacaan gas stabil.';
+  return '';
+}
+
+function createAlarmReset(card, session) {
+  const devicePath = '/devices/' + session.deviceId;
+  let snapshot = null, buzzer = null, running = false, incidentId = null;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Konfirmasi aman & reset alarm';
+  button.style.cssText = 'display:block;margin-top:10px;padding:8px 12px;border:1px solid #78938e;border-radius:8px;background:#263b3d;color:#f2fbf8;font:inherit;cursor:pointer';
+  const feedback = document.createElement('div');
+  feedback.setAttribute('role', 'status');
+  feedback.style.cssText = 'margin-top:6px;max-width:280px';
+  const dialog = document.createElement('dialog');
+  dialog.style.cssText = 'box-sizing:border-box;width:min(420px,calc(100vw - 32px));padding:20px;border:1px solid #78938e;border-radius:12px;background:#152024;color:#edf6f4;font:15px system-ui';
+  const heading = document.createElement('h2');
+  heading.id = 'bench-reset-heading';
+  heading.textContent = 'Konfirmasi aman & reset alarm';
+  dialog.setAttribute('aria-labelledby', heading.id);
+  const note = document.createElement('p');
+  note.textContent = 'Pilih port USB ESP32 yang kamu periksa. ESP32 tetap memeriksa sensor sebelum menerima reset.';
+  const label = document.createElement('label');
+  const confirm = document.createElement('input');
+  confirm.type = 'checkbox';
+  label.append(confirm, ' Saya sudah memeriksa alat ini. Rangkaian uji bebas gas dan api, terisolasi dari LPG, dan tanpa beban relay.');
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:16px';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Batal';
+  const send = document.createElement('button');
+  send.type = 'button';
+  send.textContent = 'Reset alarm via USB';
+  send.disabled = true;
+  actions.append(cancel, send);
+  dialog.append(heading, note, label, actions);
+  card.append(button, feedback, dialog);
+
+  function reason() {
+    if (!(isSecureContext && navigator.serial?.requestPort))
+      return 'Gunakan Chrome atau Edge di laptop untuk reset via USB.';
+    return resetBlockReason(snapshot, buzzer);
+  }
+  function update() {
+    button.disabled = running || !!reason();
+    button.style.opacity = button.disabled ? '0.6' : '1';
+    if (!running && !feedback.dataset.result) feedback.textContent = reason();
+    send.disabled = running || !confirm.checked || !!reason() ||
+      snapshot?.incident?.incidentId !== incidentId;
+  }
+  button.addEventListener('click', () => {
+    incidentId = snapshot.incident.incidentId;
+    confirm.checked = false;
+    delete feedback.dataset.result;
+    update();
+    dialog.showModal();
+  });
+  cancel.addEventListener('click', () => dialog.close());
+  confirm.addEventListener('change', update);
+  send.addEventListener('click', async () => {
+    if (send.disabled || guardSession !== session) return;
+    running = true;
+    dialog.close();
+    feedback.textContent = 'Membuka sambungan USB ESP32…';
+    update();
+    let saved = false;
+    try {
+      if (!usb?.mode) {
+        const result = await usbLink('start');
+        if (result.error) throw new Error(result.error);
+      }
+      if (guardSession !== session) return;
+      snapshot = await guardRequest(devicePath + '/snapshot');
+      buzzer = await guardRequest(devicePath + '/buzzer');
+      if (guardSession !== session) return;
+      if (snapshot.incident?.incidentId !== incidentId)
+        throw new Error('Status alarm berubah. Periksa kembali sebelum reset.');
+      const blocker = reason();
+      if (blocker) throw new Error(blocker);
+      const link = usb;
+      if (!link?.mode) throw new Error('Sambungan USB ESP32 terputus.');
+      feedback.textContent = 'Menunggu konfirmasi reset dari ESP32…';
+      await link.resetAlarm();
+      saved = true;
+      feedback.textContent = 'Reset tersimpan di ESP32. Menunggu dashboard menerima status baru…';
+      const deadline = Date.now() + 12000;
+      while (guardSession === session && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        snapshot = await guardRequest(devicePath + '/snapshot');
+        if (guardSession !== session) return;
+        if (snapshot.online && !snapshot.stale && !snapshot.incident &&
+            snapshot.telemetry?.alarm === null && !snapshot.telemetry.storageFault) {
+          feedback.textContent = 'Alarm sudah dibuka. Riwayat kejadian tetap tersimpan.';
+          return;
+        }
+        if (snapshot.incident && snapshot.incident.incidentId !== incidentId)
+          throw new Error('ESP32 melaporkan alarm baru. Periksa kondisi alat.');
+      }
+      throw new Error('Reset tersimpan di ESP32. Dashboard belum menerima status terbaru.');
+    } catch (e) {
+      feedback.textContent = saved && e.status ? 'Reset tersimpan di ESP32. Sinkronisasi dashboard tertunda.' : e.message;
+    } finally {
+      running = false;
+      feedback.dataset.result = 'true';
+      update();
+    }
+  });
+  update();
+  return {
+    updateSnapshot(value) {
+      if (value?.incident && value.incident.incidentId !== snapshot?.incident?.incidentId && !running)
+        delete feedback.dataset.result;
+      snapshot = value;
+      update();
+    },
+    updateBuzzer(value) { buzzer = value; update(); },
+    gasDetected() { return snapshot?.online && !snapshot.stale && snapshot.telemetry?.gas?.detected === true; },
+  };
 }
 
 function guardClose() {
@@ -140,7 +283,9 @@ function guardListen(cb) {
     es.addEventListener(key, (e) => {
       if (es === guardEvents) {
         cb(key, e.data);
-        const incident = JSON.parse(e.data).incident;
+        const snapshot = JSON.parse(e.data);
+        alarmReset?.updateSnapshot(snapshot);
+        const incident = snapshot.incident;
         if (incident && incident.activeTriggers.length) {
           const fingerprint = incident.incidentId + ':' + incident.causes.length;
           if (lastSound !== fingerprint) {
@@ -153,6 +298,7 @@ function guardListen(cb) {
   es.onerror = async () => {
     if (es !== guardEvents) return;
     cb('offline', '{}');
+    alarmReset?.updateSnapshot(null);
     try {
       const u = await guardRequest('/session');
       if (es === guardEvents && (!u.name || es.readyState === 2)) {
@@ -324,7 +470,23 @@ async function usbLink(action) {
     return { error: e.name === 'NotFoundError' ? 'Pemilihan port dibatalkan.' :
       'USB tidak tersedia. Tutup Serial Monitor dan periksa kabel data.' };
   }
-  const send = (line) => link.writer.write(encoder.encode('\n' + line + '\n')).catch(() => {});
+  const writeLine = (line) => link.writer.write(encoder.encode('\n' + line + '\n'));
+  const send = (line) => writeLine(line).catch(() => {});
+  link.resetAlarm = () => new Promise((resolve, reject) => {
+    if (usb !== link || !link.mode || link.resetReply || guardSession !== session) {
+      reject(new Error('Sambungan USB berubah atau sedang dipakai.'));
+      return;
+    }
+    const timeout = setTimeout(() => finish('Belum ada balasan reset dari ESP32.'), 6000);
+    function finish(error) {
+      clearTimeout(timeout);
+      link.resetReply = null;
+      if (error) reject(new Error(error));
+      else resolve();
+    }
+    link.resetReply = finish;
+    writeLine('DETECT RESET').catch(() => finish('Perintah reset gagal dikirim melalui USB.'));
+  });
   async function relay(json) {
     if (posting) return;
     posting = true;
@@ -351,6 +513,13 @@ async function usbLink(action) {
         text = lines.pop().slice(-1024);
         for (const raw of lines) {
           const line = raw.trim();
+          if (link.resetReply && line === 'DETECT RESET SAVED') link.resetReply();
+          else if (link.resetReply && line.startsWith('DETECT RESET REJECTED'))
+            link.resetReply('ESP32 menolak reset. Tunggu kedua sensor yang dipakai siap dan pembacaan stabil.');
+          else if (link.resetReply && line === 'DETECT STORAGE FAULT')
+            link.resetReply('ESP32 gagal menyimpan reset. Periksa penyimpanan perangkat.');
+          else if (link.resetReply && line === 'DETECT: bench not enabled')
+            link.resetReply('Firmware ESP32 tidak mengizinkan reset prototipe.');
           if (line === 'LPG1 WIFI') link.mode = 'wifi';
           else if (line.startsWith('LPG1 DATA ')) {
             link.mode = 'usb';
@@ -365,6 +534,7 @@ async function usbLink(action) {
     } finally {
       clearInterval(link.beat);
       ready(false);
+      link.resetReply?.('Sambungan USB terputus sebelum ESP32 mengonfirmasi reset.');
       link.reader.releaseLock();
       link.writer.releaseLock();
       await port.close().catch(() => {});
