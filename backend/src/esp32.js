@@ -9,7 +9,7 @@ const clamp = (n) => Math.max(0, Math.min(4095, n));
 
 export function httpBridge(g, key) {
   check(!g.sim && typeof key === 'string' && key.length >= 16, 500, 'KUNCI_ALAT minimal 16 karakter');
-  let bootId, linkId, seq, startedAt, warming;
+  let bootId, linkId, seq, startedAt, warming, lastMonitor;
   let number = 0, pending = null;
   g.pathReady = true;
 
@@ -32,18 +32,30 @@ export function httpBridge(g, key) {
     check((!p.adaGas || (p.alarmGas && !p.pemanasan)) && (!p.adaApi || p.alarmApi) &&
       (!(p.alarmGas || p.alarmApi) || p.valveTutup), 400, 'data tidak konsisten');
 
-    if (!bootId || (p.pemanasan && warming === false)) connect();
+    check(p.monitorOnly === undefined || typeof p.monitorOnly === 'boolean', 400, 'monitorOnly tidak valid');
+    const monitor = p.monitorOnly === true;
+    if (monitor) {
+      check(!p.adaGas && !p.adaApi && !p.alarmGas && !p.alarmApi && p.ack === 0 &&
+        typeof p.benchBuzzer === 'boolean' && typeof p.benchRelay === 'boolean',
+        400, 'data monitor tidak valid');
+      check(!g.active, 409, 'Insiden sebelumnya perlu diperiksa sebelum mode monitor');
+    }
+    if (!bootId || monitor !== lastMonitor || (p.pemanasan && warming === false)) {
+      connect();
+      pending = null;
+    }
+    lastMonitor = monitor;
     warming = p.pemanasan;
     const time = iso(g.now());
     const pick = (gas, flame) => [gas && 'gas', flame && 'flame'].filter(Boolean);
     const causes = pick(p.alarmGas, p.alarmApi);
-    const base = p.pemanasan ? null : clamp(p.gas - p.naik);
+    const base = monitor || p.pemanasan ? null : clamp(p.gas - p.naik);
     const outputs = {
-      buzzer: causes.length ? 'alarm' : 'off',
-      relayEnergized: !p.valveTutup,
+      buzzer: monitor ? (p.benchBuzzer ? 'test' : 'off') : causes.length ? 'alarm' : 'off',
+      relayEnergized: monitor ? p.benchRelay : !p.valveTutup,
       valvePosition: 'unknown',
     };
-    if (pending && p.ack === pending.number) {
+    if (!monitor && pending && p.ack === pending.number) {
       const { wire } = pending;
       pending = null;
       g.result({
@@ -56,13 +68,14 @@ export function httpBridge(g, key) {
     g.ingest({
       schemaVersion: 1, deviceId: g.device, bootId, linkId, seq: ++seq,
       clockSynced: true, sampledAt: time, uptimeMs: g.now() - startedAt, configRevision: 1,
-      firmwareVersion: 'deteksi_gas_web', rssiDbm: null,
+      firmwareVersion: monitor ? 'bench-monitor-1.0' : 'deteksi_gas_web', rssiDbm: null,
       gas: {
-        health: p.pemanasan ? 'warming' : 'ready', rawAdc: p.gas, baselineAdc: base,
+        health: p.pemanasan ? 'warming' : monitor ? 'unknown' : 'ready', rawAdc: p.gas, baselineAdc: base,
         thresholdAdc: base === null ? null : clamp(base + p.margin),
-        detected: p.pemanasan ? null : p.adaGas,
+        detected: monitor || p.pemanasan ? null : p.adaGas,
       },
-      flame: { health: 'ready', rawAdc: p.api, thresholdAdc: p.batasApi, detected: p.adaApi },
+      flame: { health: monitor ? 'unknown' : 'ready', rawAdc: p.api,
+        thresholdAdc: monitor ? null : p.batasApi, detected: monitor ? null : p.adaApi },
       alarm: causes.length ? {
         incidentId: g.active?.incidentId ?? randomUUID(), latched: true, causes,
         activeTriggers: pick(p.adaGas, p.adaApi), openedAt: null,
@@ -70,9 +83,10 @@ export function httpBridge(g, key) {
       outputs,
       capabilities: {
         benchMode: false, benchArmed: false, relayTest: false, buzzerTest: false,
-        outputStop: false, valveFeedback: false, valve: true,
+        outputStop: false, valveFeedback: false, valve: !monitor,
       },
     });
+    if (monitor) return '0';
     if (pending && (g.latest?.commandId !== pending.wire.commandId ||
       g.latest.status !== 'PENDING' || Date.parse(pending.wire.expiresAt) <= g.now())) {
       if (g.latest?.status !== 'PENDING') pending = null;

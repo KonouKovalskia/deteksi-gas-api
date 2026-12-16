@@ -8,10 +8,10 @@ ESP32 membaca sensor gas MQ-2 dan sensor api KY-026. Saat ada bahaya, alat membu
 
 | Akun | Kata sandi | Akses |
 |---|---|---|
-| `operator` | `operator-demo` | Melihat dan mengontrol katup |
-| `pemantau` | `pemantau-demo` | Melihat saja |
+| `operator` | `LIVE_OPERATOR_PASSWORD` atau `PASSWORD_ADMIN` (lama) | Melihat dan mengontrol katup |
+| `pemantau` | `LIVE_VIEWER_PASSWORD` (jika dikonfigurasi) | Melihat saja |
 
-Sandi ini sementara dan mudah ditebak. Ganti sebelum dipakai di luar tes.
+Akun demo hanya untuk uji lokal. Kata sandi live diatur secara privat di Render dan tidak disimpan di repo.
 
 > Alat belum dites dengan perangkat keras asli. Ini prototipe tugas, bukan alat keselamatan. Jangan dipasang ke instalasi LPG. Dashboard menampilkan perintah relay, bukan posisi katup yang diukur.
 
@@ -28,6 +28,8 @@ ESP32 --Wi-Fi (HTTPS)---------> Server (Render) --> Dashboard
 - **Katup:** bisa ditutup dari dashboard. Reset alarm membuka katup lagi dan ditolak selama gas atau api masih terdeteksi.
 
 ## Pasang ke ESP32
+
+Pilihan firmware **monitor meja** (`firmware/deteksi_gas_monitor`) tersedia untuk membaca ADC asli sebelum kalibrasi. Pada mode ini status sensor belum diketahui, kontrol remote ditolak, dan tidak ada alarm gas/api otomatis. Lihat [panduan monitor](docs/esp32-bench-monitor.md). Firmware `deteksi_gas_web` mengirim status alarm gas/api; gunakan hanya setelah sensor, pemetaan dan perangkat keras diperiksa, tanpa koneksi LPG atau beban relay.
 
 Rangkaian, langkah upload, daftar tes, dan solusi masalah ada di [LANJUT.md](LANJUT.md). Ringkasnya:
 
@@ -59,6 +61,8 @@ Buka http://127.0.0.1:8787. Simulasi ini berpura-pura menjadi ESP32. Server di l
 
 `npm run demo` menjalankan demo dengan skenario uji buatan Fijar. `npm test` menjalankan tes server.
 
+Jalankan `npm run simulasi` hanya terhadap server lokal terpisah dari alat asli. Jangan mengirim data simulasi ke dashboard live yang sedang menerima telemetri perangkat asli.
+
 ## Server
 
 Render menjalankan `npm install` lalu `npm start` setiap ada commit di `main`. Health check tersedia di `/healthz`.
@@ -67,8 +71,24 @@ Render menjalankan `npm install` lalu `npm start` setiap ada commit di `main`. H
 |---|---|---|
 | `DATABASE_URL` | Ya | Alamat Neon |
 | `KUNCI_ALAT` | Ya | Minimal 16 karakter, sama dengan di `.ino` |
-| `LIVE_OPERATOR_PASSWORD` | Tidak | Pengganti `operator-demo`, minimal 12 karakter |
-| `LIVE_VIEWER_PASSWORD` | Tidak | Pengganti `pemantau-demo`, minimal 12 karakter |
+| `LIVE_OPERATOR_PASSWORD` | Ya, atau `PASSWORD_ADMIN` | Sandi akun `operator`, minimal 12 karakter; diprioritaskan bila keduanya terisi |
+| `PASSWORD_ADMIN` | Alternatif lama | Dipakai untuk akun `operator` jika `LIVE_OPERATOR_PASSWORD` kosong |
+| `LIVE_VIEWER_PASSWORD` | Tidak | Sandi akun `pemantau`, minimal 12 karakter; berbeda dari operator |
+
+Jangan gunakan sandi demo pada HTTPS. Nama akun tetap `operator`, bukan `admin`.
+
+### Checklist deployment untuk pengelola Render
+
+1. Pilih branch `main`, runtime Node.js >=22.13, build command `npm install`, start command `npm start`, dan health check path `/healthz`.
+2. Pastikan `MODE=live`, `ORIGIN=https://lpg-guard.onrender.com` (tanpa garis miring akhir), `KUNCI_ALAT` sama dengan konfigurasi privat ESP32, `DATABASE_URL` valid, serta salah satu dari `LIVE_OPERATOR_PASSWORD` atau `PASSWORD_ADMIN` terisi. Jika menggunakan `LIVE_VIEWER_PASSWORD`, beri nilai kuat yang berbeda. Jangan masukkan rahasia ke GitHub. `RENDER` dan `PORT` disediakan oleh Render.
+3. Untuk notifikasi, pilih minimal satu kanal dan konfigurasi secara privat: Telegram (`LIVE_TELEGRAM_TOKEN`, `LIVE_TELEGRAM_CHAT`), email (`LIVE_RESEND_API_KEY`, `LIVE_EMAIL_FROM`, `LIVE_EMAIL_TO`), atau Web Push (`LIVE_VAPID_SUBJECT`, `LIVE_VAPID_PUBLIC`, `LIVE_VAPID_PRIVATE`). Web Push juga memerlukan izin dan langganan browser pengguna. Tanpa konfigurasi kanal, banner dan riwayat tetap dapat tampil tetapi pesan eksternal tidak dikirim.
+4. Deploy dan pastikan `/healthz` mengembalikan `{"ok":true,"benchMonitor":1}`. Ini membuktikan proses HTTP dan dukungan protokol monitor, bukan koneksi ESP32. Login dengan `operator`.
+5. Nyalakan perangkat meja yang sudah diberi konfigurasi Wi-Fi dan kunci alat. Buka dashboard, pastikan sumber ESP32, status terhubung, timestamp dan angka ADC diperbarui. Monitor-only hanya menunjukkan nilai ADC; setelah firmware alarm yang sesuai mengirim status deteksi, server otomatis memperbarui insiden, banner dan antrean notifikasi. Jangan gunakan api terbuka atau melepaskan gas untuk verifikasi software; tes otomatis mengirim frame virtual ke server lokal.
+6. Periksa status pengiriman notifikasi dan konfirmasi penerimaan aktual pada perangkat tujuan. Render gratis dapat tidur ketika idle, dan koneksi atau gateway yang putus dapat menghambat pengiriman. Prototipe tidak boleh diandalkan sebagai alat keselamatan LPG.
+
+### Verifikasi software
+
+`npm test` mencakup autentikasi akun, API alat dengan kunci, monitor-only, insiden gas/api, deduplikasi, riwayat, SSE, kontrol dan notifikasi dengan gateway tiruan. Saat pengujian integrasi ini, 33 tes backend lulus di Windows/Node 22.20.0. Belum ada verifikasi fisik atau pengiriman ke penerima eksternal; lakukan pemeriksaan setelah deploy.
 
 Notifikasi browser, email, dan Telegram opsional. Variabelnya ada di `backend/.env.example`, caranya di [docs/lpg-guard-mqtt.md](docs/lpg-guard-mqtt.md#notifikasi).
 

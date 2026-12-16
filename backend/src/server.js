@@ -68,7 +68,7 @@ function account(g, name, password) {
   );
 }
 export async function createApp({
-  env = {}, demo = false, builtin = demo, file = ':memory:', now = Date.now,
+  env = {}, demo = false, builtin = demo, file = ':memory:', now = Date.now, sendHttp = fetch,
 } = {}) {
   check(!builtin || demo, 500, 'HTTP bawaan hanya tersedia untuk demo');
   const sim = (env.MODE || 'sim') === 'sim';
@@ -95,14 +95,16 @@ export async function createApp({
   const g = new Guard({ sim, file, location: env.LOCATION, now, telegram: !!(c.token && c.chat),
     email: !!(c.emailKey && c.emailFrom && c.emailTo) });
   const prefix = sim ? 'SIM_' : 'LIVE_';
-  const operator = env[prefix + 'OPERATOR_PASSWORD'] || (sim && !secure ? 'operator-demo' : null);
+  const operator = env[prefix + 'OPERATOR_PASSWORD'] || (!sim ? env.PASSWORD_ADMIN : null) ||
+    (sim && !secure ? 'operator-demo' : null);
   const viewer = env[prefix + 'VIEWER_PASSWORD'] || (sim && !secure ? 'pemantau-demo' : null);
   const viewerOptional = !sim && !!env.KUNCI_ALAT;
   check(
     operator &&
       (viewer || viewerOptional) &&
       operator !== viewer &&
-      ((sim && !secure) || [operator, viewer].every((p) => !p || p.length >= 12)),
+      ((sim && !secure) || [operator, viewer].every((p) => !p || p.length >= 12)) &&
+      (!secure || [operator, viewer].every((p) => !['operator-demo', 'pemantau-demo'].includes(p))),
     500,
     'Konfigurasi akun diperlukan',
   );
@@ -113,7 +115,7 @@ export async function createApp({
     g.run("DELETE FROM subscriptions WHERE name='pemantau'");
     g.run("DELETE FROM accounts WHERE name='pemantau'");
   }
-  const send = await sender(g, c);
+  const send = await sender(g, c, sendHttp);
   // Populate a fresh demo with deterministic synthetic history, using normal ingestion.
   const seed = sim && !g.last;
   const zero = g.now() - 300000;
@@ -193,7 +195,8 @@ export async function createApp({
       "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
     );
     try {
-      if (render && req.method === 'GET' && req.url === '/healthz') return json({ ok: true });
+      if (render && req.method === 'GET' && req.url === '/healthz')
+        return json({ ok: true, ...(device ? { benchMonitor: 1 } : {}) });
       check(req.headers.host === url.host, 403, 'Host tidak sesuai ORIGIN');
       if (render) check(req.headers['x-forwarded-proto'] === 'https', 403, 'HTTPS diperlukan');
       const target = new URL(req.url, origin);
@@ -459,8 +462,11 @@ export async function start() {
   if (env.KUNCI_ALAT) {
     env.MODE ||= 'live';
     env.ORIGIN ||= env.RENDER_EXTERNAL_URL;
-    env.LIVE_OPERATOR_PASSWORD ||= 'operator-demo';
-    env.LIVE_VIEWER_PASSWORD ||= 'pemantau-demo';
+    // Legacy PASSWORD_ADMIN is resolved by createApp; demo credentials stay local.
+    if (env.RENDER !== 'true' && !env.ORIGIN?.startsWith('https://')) {
+      env.LIVE_OPERATOR_PASSWORD ||= env.PASSWORD_ADMIN || 'operator-demo';
+      env.LIVE_VIEWER_PASSWORD ||= 'pemantau-demo';
+    }
   }
   const neon = env.RENDER === 'true' && env.MODE === 'live' && env.DATABASE_URL;
   if (demo && process.env.RENDER === 'true') throw new Error('Demo lokal tidak tersedia di Render');
