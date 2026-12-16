@@ -196,7 +196,7 @@ export async function createApp({
     );
     try {
       if (render && req.method === 'GET' && req.url === '/healthz')
-        return json({ ok: true, ...(device ? { benchMonitor: 1 } : {}) });
+        return json({ ok: true, ...(device ? { benchMonitor: 1, benchDetector: 1 } : {}) });
       check(req.headers.host === url.host, 403, 'Host tidak sesuai ORIGIN');
       if (render) check(req.headers['x-forwarded-proto'] === 'https', 403, 'HTTPS diperlukan');
       const target = new URL(req.url, origin);

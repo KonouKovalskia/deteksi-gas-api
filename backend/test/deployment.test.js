@@ -42,7 +42,7 @@ test('Deploy: login, authenticated monitor, alarm snapshot, and notification del
     req.end(payload ? JSON.stringify(payload) : undefined);
   });
   const health = await request('/healthz');
-  assert.deepEqual(JSON.parse(health.text), { ok: true, benchMonitor: 1 });
+  assert.deepEqual(JSON.parse(health.text), { ok: true, benchMonitor: 1, benchDetector: 1 });
   const pre = await request('/api/v1/session');
   const login = await request('/api/v1/session', { method: 'POST', payload: { name:'operator', password },
     headers: { Cookie: pre.headers['set-cookie'][0].split(';')[0], 'X-CSRF-Token': JSON.parse(pre.text).csrf } });
