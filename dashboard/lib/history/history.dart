@@ -1,27 +1,79 @@
 part of '../main.dart';
 
-Widget eventTile(Json e, {bool open = true}) {
-  final alarm = e['kind'] == 'Alarm', control = e['kind'] == 'Kontrol';
-  final detail = e['alarm'] != null
-      ? causes(e['alarm']['causes'])
-      : label(e['channel'] ?? e['action'] ?? e['name'] ?? e['kind']);
-  return ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: Icon(
+String eventTime(String value) {
+  final date = DateTime.parse(value).toUtc().add(const Duration(hours: 7));
+  final now = store.now.toUtc().add(const Duration(hours: 7));
+  final days = DateTime.utc(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
+  const month = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+  final day = days == 0
+      ? 'Hari ini'
+      : days == 1
+      ? 'Kemarin'
+      : '${date.day} ${month[date.month - 1]} ${date.year}';
+  return '$day · ${clock(value)} WIB';
+}
+
+Widget eventTile(Json e, {bool open = true, bool last = true}) {
+  final alarm = e['kind'] == 'Alarm';
+  final channel = e['channel'];
+  final type = e['type'];
+  final actionName = e['action'] ?? e['typeRequested'];
+  final detail = e['alarm'] != null ? causes(e['alarm']['causes']) : null;
+  final color = switch (type) {
+    'RECOVERED_LOCAL' || 'SENSOR_READY' || 'ONLINE' || 'APPLIED' => mint,
+    'ALARM_STARTED' || 'ALARM_CAUSE_ADDED' || 'SENSOR_FAULT' => coral,
+    'OFFLINE' || 'BLOCKED' || 'TIMED_OUT' || 'REJECTED' => warn,
+    _ => blue,
+  };
+  final icon = switch (type) {
+    'ONLINE' => Icons.wifi_rounded,
+    'OFFLINE' => Icons.wifi_off_rounded,
+    'BOOT' => Icons.power_settings_new_rounded,
+    'ACK' => Icons.done_all,
+    'RECOVERED_LOCAL' => Icons.check_circle_outline,
+    _ =>
       alarm
-          ? Icons.warning_amber_rounded
-          : control
-          ? Icons.tune
-          : Icons.sensors,
-      color: alarm ? coral : blue,
-    ),
-    title: Text(
-      detail == e['kind'] ? label(e['type']) : '${label(e['type'])} · $detail',
-    ),
-    subtitle: Text(
-      '${clock(e['receivedAt'], date: true)}${e['late'] == true ? ' · Terlambat' : ''}',
-    ),
-    trailing: open ? const Icon(Icons.chevron_right) : null,
+          ? Icons.notifications_active_outlined
+          : channel == 'gas'
+          ? Icons.air_rounded
+          : channel == 'flame'
+          ? Icons.local_fire_department_rounded
+          : Icons.tune_rounded,
+  };
+  final headline = switch (type) {
+    'SIM_VALVE_RULE' => 'Katup simulasi · ${valveRules[e['rule']]}',
+    'SENSOR_READY' => 'Sensor ${label(channel).toLowerCase()} siap',
+    'ALARM_STARTED' =>
+      detail == 'Gas'
+          ? 'Indikasi kebocoran gas terdeteksi'
+          : '${detail ?? 'Bahaya'} terdeteksi',
+    'RECOVERED_LOCAL' => 'Alarm selesai diperiksa',
+    _ => [
+      if (actionName != null) label(actionName),
+      label(type),
+      if (detail != null) detail,
+      if (channel != null) label(channel),
+    ].join(' · '),
+  };
+  return InkWell(
+    borderRadius: BorderRadius.circular(16),
     onTap: open
         ? () => go(
             alarm
@@ -29,6 +81,52 @@ Widget eventTile(Json e, {bool open = true}) {
                 : '/riwayat/${e['eventId']}?jenis=kejadian',
           )
         : null,
+    child: IntrinsicHeight(
+      child: Row(
+        children: [
+          Column(
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color.withAlpha(23),
+                  border: Border.all(color: color.withAlpha(50)),
+                ),
+                child: Icon(icon, size: 19, color: color),
+              ),
+              if (!last)
+                Expanded(
+                  child: Container(
+                    width: 1,
+                    color: line,
+                    margin: const EdgeInsets.only(top: 5),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: col([
+                txt(headline, weight: FontWeight.w600),
+                const SizedBox(height: 4),
+                txt(
+                  '${eventTime(e['receivedAt'])}${e['late'] == true ? ' · Terlambat' : ''}',
+                  size: 12,
+                  color: muted,
+                ),
+              ]),
+            ),
+          ),
+          if (open)
+            const Icon(Icons.chevron_right_rounded, color: muted, size: 20),
+        ],
+      ),
+    ),
   );
 }
 
@@ -253,12 +351,12 @@ class _Detail extends State<Detail> {
                 ),
               ],
               gap,
-              note('Rekaman saat kejadian'),
+              note('Sinyal sensor saat kejadian (ADC)'),
               txt(
                 'Gas ${e['gas']?['rawAdc'] ?? '—'} ADC · Api ${e['flame']?['rawAdc'] ?? '—'} ADC',
               ),
               note(
-                'Buzzer ${label(e['outputs']?['buzzer'])} · Relay ${relay(e['outputs'])} · Posisi katup tidak terukur',
+                'Alarm suara ${label(e['outputs']?['buzzer']).toLowerCase()} · Sakelar relay ${relay(e['outputs']).toLowerCase()} · Posisi katup tidak terukur',
               ),
               if (e['recoveredAt'] != null)
                 note('Pulih lokal · ${clock(e['recoveredAt'], date: true)}'),
@@ -276,10 +374,10 @@ class _Detail extends State<Detail> {
                   child: const Text('Tandai sudah dilihat'),
                 )
               else
-                note('Pengakuan hanya untuk operator'),
+                note('Hanya operator yang bisa menandai kejadian.'),
               small,
               note(
-                'Pengakuan hanya dicatat di riwayat. Alarm tetap mengikuti alat.',
+                'Menandai kejadian hanya memperbarui riwayat. Alarm di alat tetap berbunyi selama masih aktif.',
               ),
             ],
             if (e['reason'] != null) txt(e['reason']),
