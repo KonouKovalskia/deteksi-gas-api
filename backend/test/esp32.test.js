@@ -89,7 +89,6 @@ test('ESP32 HTTP: pemanasan ulang dianggap boot baru, putus lalu online', (t) =>
 });
 test('Cadangan memulihkan insiden tanpa menimpa berkas lokal', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'uji-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   let row = null;
   const pool = { query: async (sql, args) => {
     if (sql.startsWith('INSERT')) row = args[0];
@@ -106,6 +105,7 @@ test('Cadangan memulihkan insiden tanpa menimpa berkas lokal', async (t) => {
   assert.equal(await restore(pool, copy), false);
   const back = new Guard({ sim: false, file: copy });
   t.after(() => back.db.close());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.equal(back.active.incidentId, g.active.incidentId);
   assert.equal(back.events().items.length, g.events().items.length);
   httpBridge(back, key).post(key, leak);
@@ -120,13 +120,24 @@ test('Server live memakai kunci alat tanpa broker dan tanpa akun pemantau', asyn
   t.after(() => app.close());
   await app.listen();
   const http = await import('node:http');
-  const send = (secret) => new Promise((ok, fail) => {
+  const send = (secret, payload = normal) => new Promise((ok, fail) => {
     const req = http.request({ host: '127.0.0.1', port, path: '/api/alat', method: 'POST', headers: {
       Host: 'guard.example.invalid', 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json',
       'X-Kunci-Alat': secret } }, (res) => { res.resume(); ok(res.statusCode); });
-    req.on('error', fail).end(JSON.stringify(normal));
+    req.on('error', fail).end(JSON.stringify(payload));
   });
-  assert.equal(await send('salah'), 401);
+  const health = await new Promise((ok, fail) => {
+    http.get({ host: '127.0.0.1', port, path: '/healthz' }, res => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', part => body += part);
+      res.on('end', () => ok(JSON.parse(body)));
+    }).on('error', fail);
+  });
+  assert.deepEqual(health, { ok: true, benchMonitor: 1 });
+  assert.equal(await send('salah', {}), 401);
+  assert.equal(await send(key, {}), 400);
+  assert.equal(app.g.last, null);
   assert.equal(await send(key), 200);
   assert.equal(app.g.online, true);
   assert.equal(app.g.one("SELECT count(*) n FROM accounts WHERE name='pemantau'").n, 0);
@@ -166,4 +177,32 @@ test('USB browser: data diteruskan, perintah kembali, dan sambungan ditutup', as
     assert.equal((await call('stop')).active, false);
     assert.equal(closed, 1);
   }
+});
+
+test('Mode monitor: ADC asli, status belum dikalibrasi, semua kontrol jarak jauh ditolak', (t) => {
+  const { g, step, command } = lab(t);
+  const monitor = { ...normal, monitorOnly: true, benchBuzzer: false, benchRelay: false,
+    valveTutup: true, berhasil: false, naik: 0, margin: 0, batasApi: 0 };
+  assert.equal(step(monitor), '0');
+  assert.equal(g.online, true);
+  assert.equal(g.last.gas.rawAdc, monitor.gas);
+  assert.equal(g.last.flame.rawAdc, monitor.api);
+  assert.equal(g.last.gas.health, 'unknown');
+  assert.equal(g.last.flame.health, 'unknown');
+  assert.equal(g.last.gas.detected, null);
+  assert.equal(g.last.flame.thresholdAdc, null);
+  assert.equal(g.last.outputs.valvePosition, 'unknown');
+  assert.equal(g.last.capabilities.valve, false);
+  for (const cmd of ['VALVE_CLOSE', 'ALARM_RESET', 'RELAY_TEST', 'BUZZER_TEST', 'OUTPUT_STOP'])
+    assert.throws(() => command(cmd), /Kapabilitas belum diverifikasi/);
+  assert.equal(step({ ...monitor, pemanasan: true }), '0');
+  assert.equal(g.last.gas.health, 'warming');
+  assert.throws(() => step({ ...monitor, adaGas: true, alarmGas: true }), { status: 400 });
+});
+test('Mode monitor tidak menghapus insiden sebelumnya', (t) => {
+  const { g, step } = lab(t);
+  step(leak);
+  const id = g.active.incidentId;
+  assert.throws(() => step({ ...normal, monitorOnly: true, benchBuzzer: false, benchRelay: false }), { status: 409 });
+  assert.equal(g.active.incidentId, id);
 });
