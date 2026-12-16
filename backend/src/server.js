@@ -68,7 +68,7 @@ function account(g, name, password) {
   );
 }
 export async function createApp({
-  env = {}, demo = false, builtin = demo, file = ':memory:', now = Date.now,
+  env = {}, demo = false, builtin = demo, file = ':memory:', now = Date.now, sendHttp = fetch,
 } = {}) {
   check(!builtin || demo, 500, 'HTTP bawaan hanya tersedia untuk demo');
   const sim = (env.MODE || 'sim') === 'sim';
@@ -115,7 +115,7 @@ export async function createApp({
     g.run("DELETE FROM subscriptions WHERE name='pemantau'");
     g.run("DELETE FROM accounts WHERE name='pemantau'");
   }
-  const send = await sender(g, c);
+  const send = await sender(g, c, sendHttp);
   // Populate a fresh demo with deterministic synthetic history, using normal ingestion.
   const seed = sim && !g.last;
   const zero = g.now() - 300000;
@@ -195,7 +195,8 @@ export async function createApp({
       "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
     );
     try {
-      if (render && req.method === 'GET' && req.url === '/healthz') return json({ ok: true });
+      if (render && req.method === 'GET' && req.url === '/healthz')
+        return json({ ok: true, ...(device ? { benchMonitor: 1 } : {}) });
       check(req.headers.host === url.host, 403, 'Host tidak sesuai ORIGIN');
       if (render) check(req.headers['x-forwarded-proto'] === 'https', 403, 'HTTPS diperlukan');
       const target = new URL(req.url, origin);
