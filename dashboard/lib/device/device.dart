@@ -44,10 +44,6 @@ class _Device extends State<Device> {
     if (reason(type) != null) return;
     final impact = type == 'BUZZER_TEST'
         ? 'Buzzer berbunyi maksimal 2 detik.'
-        : type == 'VALVE_CLOSE'
-        ? 'Relay memerintahkan katup menutup. Alarm tidak dibunyikan.'
-        : type == 'ALARM_RESET'
-        ? 'Alarm berhenti dan relay memerintahkan katup membuka. Pastikan area sudah aman.'
         : type == 'RELAY_TEST'
         ? 'Relay uji aktif maksimal 1 detik.'
         : 'Keluaran uji berhenti dan terkunci sampai tindakan lokal. Buzzer alarm tetap aktif.';
@@ -57,7 +53,7 @@ class _Device extends State<Device> {
         scrollable: true,
         title: Text(label(type)),
         content: Text(
-          '$source · ${store.data['deviceId']} · ${store.data['location']}\n\n$impact${hasValve(store.t) ? '' : '\n\nKhusus meja tanpa gas dan tanpa beban, atau indikator tegangan rendah terverifikasi.'}',
+          '$source · ${store.data['deviceId']} · ${store.data['location']}\n\n$impact\n\nKhusus meja tanpa gas dan tanpa beban, atau indikator tegangan rendah terverifikasi.',
         ),
         actions: [
           TextButton(
@@ -103,7 +99,6 @@ class _Device extends State<Device> {
   @override
   Widget build(BuildContext context) {
     final t = store.t, c = store.data['command'], o = t?['outputs'];
-    final valve = hasValve(t);
     final diagnostic = box(
       col([
         flow([const Icon(Icons.sensors, color: blue), title('Diagnostik')]),
@@ -120,16 +115,14 @@ class _Device extends State<Device> {
         if (t != null) ...[
           small,
           note(
-            'Firmware ${t['firmwareVersion'] ?? '—'} · Konfigurasi ${t['configRevision'] ?? '—'} · RSSI ${t['rssiDbm'] ?? '—'} dBm',
+            'Firmware ${t['firmwareVersion'] ?? '—'} · Konfigurasi ${t['configRevision'] ?? '—'} · Sinyal Wi-Fi ${t['rssiDbm'] ?? '—'} dBm',
           ),
           note(
-            valve
-                ? 'Sesi ${(t['uptimeMs'] ?? 0) ~/ 1000} dtk · Waktu dicatat server'
-                : 'Uptime ${(t['uptimeMs'] ?? 0) ~/ 1000} dtk · Jam ${t['clockSynced'] == true ? 'sinkron' : 'belum sinkron'}',
+            'Lama menyala ${(t['uptimeMs'] ?? 0) ~/ 1000} dtk · Jam ${t['clockSynced'] == true ? 'sinkron' : 'belum sinkron'}',
           ),
-          if (!store.stale && !valve)
+          if (!store.stale)
             note(
-              'Mode meja ${t['capabilities']['benchMode'] == true ? 'aktif' : 'nonaktif'} · Izin lokal ${t['capabilities']['benchArmed'] == true ? 'aktif' : 'terkunci'}',
+              'Mode uji ${t['capabilities']['benchMode'] == true ? 'aktif' : 'nonaktif'} · Izin lokal ${t['capabilities']['benchArmed'] == true ? 'aktif' : 'terkunci'}',
             ),
           gap,
           for (final k in ['gas', 'flame'])
@@ -137,7 +130,7 @@ class _Device extends State<Device> {
               '${label(k)} · ${store.stale ? 'terakhir' : label(t[k]['health'])} · ${t[k]['rawAdc'] ?? '—'} ADC · ambang ${t[k]['thresholdAdc'] ?? '—'}',
             ),
           note(
-            'Baseline gas ${t['gas']['baselineAdc'] ?? '—'} ADC · Antrean meluap ${t['overflow'] == true ? 'ya' : 'tidak'}',
+            'Acuan gas ${t['gas']['baselineAdc'] ?? '—'} ADC · Ada catatan yang terlewat ${t['overflow'] == true ? 'ya' : 'tidak'}',
           ),
           if (t['storageFault'] == true)
             txt('Penyimpanan bermasalah', color: warn),
@@ -150,15 +143,19 @@ class _Device extends State<Device> {
           else
             txt('Buzzer ${label(o?['buzzer'])} · Relay ${relay(o)}'),
         ],
-        note('Posisi katup tidak terukur'),
+        note(
+          'Buzzer adalah alarm suara. Relay adalah sakelar listrik. Posisi katup tidak terukur.',
+        ),
+        action(
+          'Atur alarm dan katup',
+          () => go('/perangkat?tab=alarm'),
+          icon: Icons.tune,
+        ),
       ]),
     );
     final controls = box(
       col([
-        flow([
-          const Icon(Icons.tune, color: mint),
-          title(valve ? 'Kontrol katup' : 'Kontrol meja'),
-        ]),
+        flow([const Icon(Icons.tune, color: mint), title('Uji perangkat')]),
         small,
         if (c != null) ...[
           txt(
@@ -169,42 +166,33 @@ class _Device extends State<Device> {
             '${c['name']} · ${clock(c['issuedAt'])} WIB · ${c['reason'] ?? 'Menunggu perangkat'}',
           ),
           if (c['status'] == 'APPLIED' &&
-              ['BUZZER_TEST', 'RELAY_TEST'].contains(c['type']) &&
+              c['type'] != 'OUTPUT_STOP' &&
               !store.stale &&
               o?['buzzer'] == 'off' &&
               o?['relayEnergized'] == false &&
               DateTime.parse(t!['receivedAt'])
                   .isAfter(DateTime.parse(c['updatedAt'])))
-            note('Telemetri terakhir · keluaran uji selesai'),
+            note('Data terbaru · uji selesai'),
           gap,
         ],
-        for (final type
-            in valve
-                ? ['VALVE_CLOSE', 'ALARM_RESET']
-                : ['BUZZER_TEST', 'RELAY_TEST', 'OUTPUT_STOP']) ...[
+        for (final type in ['BUZZER_TEST', 'RELAY_TEST', 'OUTPUT_STOP']) ...[
           flow([
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 side: BorderSide(
                   color: reason(type) != null
                       ? line
-                      : ['OUTPUT_STOP', 'VALVE_CLOSE'].contains(type)
+                      : type == 'OUTPUT_STOP'
                       ? coral.withAlpha(120)
                       : mint.withAlpha(105),
                 ),
                 minimumSize: const Size(48, 48),
-                foregroundColor: ['OUTPUT_STOP', 'VALVE_CLOSE'].contains(type)
-                    ? coral
-                    : mint,
+                foregroundColor: type == 'OUTPUT_STOP' ? coral : mint,
               ),
               onPressed: reason(type) == null ? () => command(type) : null,
               icon: Icon(
                 type == 'OUTPUT_STOP'
                     ? Icons.stop_circle_outlined
-                    : type == 'VALVE_CLOSE'
-                    ? Icons.lock_outline
-                    : type == 'ALARM_RESET'
-                    ? Icons.lock_open_outlined
                     : type == 'BUZZER_TEST'
                     ? Icons.volume_up_outlined
                     : Icons.toggle_off_outlined,
@@ -217,10 +205,6 @@ class _Device extends State<Device> {
               note(
                 type == 'OUTPUT_STOP'
                     ? 'Mengunci uji hingga tindakan lokal'
-                    : type == 'VALVE_CLOSE'
-                    ? 'Tanpa membunyikan alarm'
-                    : type == 'ALARM_RESET'
-                    ? 'Hanya saat gas dan api sudah tidak terdeteksi'
                     : type == 'BUZZER_TEST'
                     ? 'Maksimal 2 detik'
                     : 'Maksimal 1 detik',
@@ -233,6 +217,11 @@ class _Device extends State<Device> {
     return col([
       flow([
         title('Perangkat'),
+        action(
+          'Alarm dan katup',
+          () => go('/perangkat?tab=alarm'),
+          icon: Icons.tune_rounded,
+        ),
         action(
           'USB dan Wi-Fi',
           () => go('/perangkat?tab=wifi'),
@@ -337,7 +326,7 @@ class _PushSettings extends State<PushSettings> {
       note('Izin browser · ${permissionLabel(info['permission'])}'),
       small,
       txt('${info['delivery'] ?? '—'} · ${clock(info['at'], date: true)}'),
-      note('Penerimaan gateway belum membuktikan pesan terlihat di layar.'),
+      note('Periksa layar HP untuk memastikan pesan sudah muncul.'),
       gap,
       flow([
         FilledButton(
@@ -377,6 +366,11 @@ class _PushSettings extends State<PushSettings> {
       const Divider(),
       gap,
       title('Suara di tab ini'),
+      action(
+        'Pilih nada peringatan',
+        () => go('/perangkat?tab=alarm'),
+        icon: Icons.music_note_rounded,
+      ),
       note(
         'Bunyi singkat saat insiden baru atau pemicu bertambah. Pengaturan ini berlaku sampai tab dimuat ulang.',
       ),
@@ -518,7 +512,7 @@ class _WifiSettings extends State<WifiSettings> {
       verified = false;
       result = response['broker'] == true
           ? 'Wi-Fi tersambung dan tersimpan. Tunggu data baru dari ESP32 sebelum melepas USB.'
-          : 'Wi-Fi tersimpan. Konfigurasi broker pada firmware belum lengkap.';
+          : 'Wi-Fi tersimpan, tetapi koneksi server belum terverifikasi.';
     } catch (e) {
       result = e.toString();
     } finally {
@@ -664,4 +658,153 @@ class _WifiSettings extends State<WifiSettings> {
       ]),
     ),
   ]);
+}
+
+const valveRules = {
+  'off': 'Nonaktif',
+  'gas': 'Gas saja',
+  'flame': 'Api saja',
+  'either': 'Gas atau api',
+};
+const toneNames = ['Satu nada', 'Dua nada', 'Nada bertingkat'];
+
+class AlarmSettings extends StatefulWidget {
+  const AlarmSettings({super.key});
+  @override
+  State<AlarmSettings> createState() => _AlarmSettings();
+}
+
+class _AlarmSettings extends State<AlarmSettings> {
+  int profile = 0;
+  bool busy = true, sound = false;
+  String? feedback;
+  @override
+  void initState() {
+    super.initState();
+    run(() async {
+      final prefs = await api('#tone', 'status');
+      sound = prefs['sound'] == true;
+      profile = (prefs['profile'] as int?) ?? 0;
+    });
+  }
+
+  Future<void> run(Future<void> Function() task) async {
+    setState(() {
+      busy = true;
+      feedback = null;
+    });
+    try {
+      await task();
+    } catch (e) {
+      feedback = e.toString();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> chooseProfile(int value) => run(() async {
+    final response = await api('#tone', 'choose', {'profile': value});
+    profile = value;
+    if (response['temporary'] == true)
+      feedback = 'Pilihan berlaku selama sesi ini.';
+  });
+  @override
+  Widget build(BuildContext context) {
+    final audio = box(
+      col([
+        flow([
+          const Icon(Icons.graphic_eq_rounded, color: mint),
+          title('Suara alarm'),
+        ]),
+        small,
+        note(
+          'Buzzer adalah komponen yang berbunyi di alat. Dengarkan contoh pola nadanya di browser.',
+        ),
+        gap,
+        flow([
+          for (int i = 0; i < toneNames.length; i++)
+            ChoiceChip(
+              label: txt(
+                toneNames[i],
+                size: 13,
+                color: profile == i ? bg : white,
+              ),
+              selected: profile == i,
+              showCheckmark: false,
+              onSelected: busy ? null : (_) => chooseProfile(i),
+            ),
+        ]),
+        small,
+        action(
+          'Dengarkan contoh',
+          busy
+              ? null
+              : () => run(() async {
+                  await api('#tone', 'preview', {'profile': profile});
+                }),
+          icon: Icons.play_circle_outline,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Suara di tab ini'),
+          subtitle: const Text(
+            'Berbunyi saat ada alarm baru atau pemicu tambahan. Aktifkan lagi setelah memuat ulang.',
+          ),
+          value: sound,
+          onChanged: busy
+              ? null
+              : (value) => run(() async {
+                  final result = await api(
+                    '#push',
+                    value ? 'soundOn' : 'soundOff',
+                  );
+                  sound = result['sound'] == true;
+                }),
+        ),
+        note(
+          store.sim ? 'Mode simulasi hanya memutar suara di browser.' : 'Pilihan ini hanya untuk suara browser. Buzzer ESP32 mengikuti firmware dan konfigurasi fisik perangkat.',
+        ),
+        if (busy) const LinearProgressIndicator(),
+        if (feedback != null)
+          Semantics(liveRegion: true, child: txt(feedback!, color: blue)),
+      ]),
+    );
+    final valve = box(
+      col([
+        flow([
+          const Icon(Icons.settings_input_component_rounded, color: blue),
+          title(store.sim ? 'Katup simulasi' : 'Katup gas'),
+        ]),
+        small,
+        note(
+          'Relay adalah sakelar listrik. Katup solenoid adalah komponen yang membuka atau menutup aliran gas.',
+        ),
+        gap,
+        badge('Posisi katup tidak terukur', Icons.info_outline, warn),
+        gap,
+        note(
+          store.sim ? 'Skenario uji hanya menggunakan data virtual.' : 'Relay dilaporkan oleh firmware; posisi katup fisik tidak diukur. Kontrol katup dan pengujian relay tidak diaktifkan pada detektor meja.',
+        ),
+      ]),
+    );
+    return col([
+      action('Perangkat', () => go('/perangkat'), icon: Icons.arrow_back),
+      title('Alarm dan katup'),
+      gap,
+      if (MediaQuery.sizeOf(context).width >= 1024 && !tiny(context))
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: audio),
+            const SizedBox(width: 16),
+            Expanded(child: valve),
+          ],
+        )
+      else ...[
+        audio,
+        gap,
+        valve,
+      ],
+    ]);
+  }
 }
