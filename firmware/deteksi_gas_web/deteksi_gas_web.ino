@@ -1,395 +1,895 @@
-#include <WiFi.h>
+﻿#include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
+#include <WebServer.h>
+#include <DNSServer.h>
 
+// ============================================================
+//  LPG GUARD â€” Firmware ESP32 (v2.1)
+//  Alur sederhana:
+//   - Gas atau api terdeteksi  -> status BAHAYA, buzzer tititititi, katup menutup.
+//   - Tombol "Matikan Buzzer"  -> buzzer berhenti, status tetap BAHAYA sampai aman.
+//   - Gas dan api hilang       -> alarm berhenti sendiri, buzzer siap lagi, katup membuka.
+//   - Tidak ada alarm terkunci. Tidak perlu reset manual.
+//
+//  Wi-Fi tanpa laptop:
+//   - Jika Wi-Fi belum diatur / gagal tersambung, ESP32 membuka hotspot
+//     "LPG-Guard-Setup". Sambungkan HP ke hotspot itu lalu buka http://192.168.4.1
+//   - Bisa juga dipicu dari dashboard (Perangkat -> Ganti Wi-Fi) atau Serial 'w'.
+// ============================================================
+
+// ---------- 1. KONFIGURASI DASAR ----------
+// Nilai di bawah adalah cadangan. Setelah diatur lewat mode Wi-Fi / dashboard,
+// nilai tersimpan di memori ESP32 (NVS) dan dipakai otomatis saat menyala.
 const char* WIFI_SSID     = "";
 const char* WIFI_PASSWORD = "";
 const char* SERVER_URL    = "https://lpg-guard.onrender.com";
-const char* KUNCI_ALAT    = "";
+const char* KUNCI_ALAT    = "GANTI_KUNCI_ALAT_MINIMAL_16_KARAKTER";
+const char* ID_ALAT       = "esp32-01";
 
-const int GAS_MARGIN      = 150;
-const int FLAME_THRESHOLD = 1500;
-const unsigned long WARMUP_MS = 60000;
-const unsigned long KIRIM_MS  = 2000;
-const unsigned long USB_MS    = 6000;
-const char* ID_ALAT           = "esp32-01";
+// ---------- 2. SENSOR YANG DIPASANG ----------
+// Sensor api sedang dicopot/rusak? Biarkan false. Alarm api tidak akan aktif.
+// Saat sensor api sudah dipasang lagi, ubah menjadi true lalu upload ulang.
+const bool PAKAI_SENSOR_GAS = true;
+const bool PAKAI_SENSOR_API = false;
 
-const int PIN_MQ     = 34;
-const int PIN_FLAME  = 32;
+// ---------- 3. PIN (DOIT ESP32 DEVKIT V1) ----------
+const int PIN_GAS    = 34;
+const int PIN_API    = 32;
 const int PIN_BUZZER = 25;
 const int PIN_RELAY  = 27;
 const int PIN_LED    = 2;
 
+// ---------- 4. JENIS AKTUATOR ----------
 const bool BUZZER_PASSIVE    = true;
-const int  BUZZER_FREQ       = 2000;
-const int  FLAME_FREQ        = 4250;
 const bool BUZZER_ACTIVE_LOW = false;
 const bool RELAY_ACTIVE_LOW  = true;
 
+// ---------- 5. AMBANG BATAS & WAKTU ----------
+const int GAS_MARGIN          = 150;
+const int GAS_HYSTERESIS      = 30;
+const int FLAME_THRESHOLD     = 1500;
+const int FLAME_HYSTERESIS    = 150;
+const unsigned long WARMUP_MS       = 60000;
+const unsigned long CLEAR_DELAY_MS  = 3000;
+const unsigned long FLAME_CLEAR_MS  = 1000;
+const unsigned long KIRIM_MS        = 1000;
+const unsigned long TEST_BUZZER_MS  = 1500;
+
+// Pola bunyi "titititititi"
+const int BUZZER_FREQ      = 2200;
+const int FLAME_FREQ       = 3200;
+const int GAS_BEEP_MS      = 80;
+const int FLAME_BEEP_MS    = 55;
+
+// Mode setup Wi-Fi
+const char* AP_NAMA                = "LPG-Guard-Setup";
+const unsigned long WIFI_BOOT_TIMEOUT_MS  = 25000;
+const unsigned long WIFI_DOWN_SETUP_MS    = 60000;
+const unsigned long SETUP_TIMEOUT_MS      = 300000;
+
+const char FIRMWARE[] = "2.1.0";
+
 extern const char ROOT_CA[];
 
-struct Kondisi {
-  int gas, naik, api;
-  bool adaGas, adaApi, alarmGas, alarmApi, valveTutup, pemanasan;
-  uint32_t ack;
-  bool berhasil;
+// ---------- Variabel internal ----------
+enum Perintah : uint8_t {
+  CMD_NONE, CMD_MUTE, CMD_UNMUTE, CMD_VALVE_CLOSE,
+  CMD_VALVE_OPEN, CMD_BUZZER_TEST, CMD_CALIBRATE, CMD_WIFI_SETUP
 };
-enum Perintah { TIDAK_ADA, TUTUP, RESET };
+
+struct Keadaan {
+  int gas, gasBaseline, gasDelta, gasMargin;
+  int api, flameThreshold;
+  bool gasEnabled, flameEnabled;
+  bool warmup;
+  uint32_t warmupLeft;
+  bool adaGas, adaApi, bahaya;
+  bool buzzerMuted, buzzerNyala;
+  bool valveTutup, valveManual;
+  uint32_t uptime;
+  uint32_t cmdId;
+  bool cmdOk;
+};
+
+struct Masuk {
+  Perintah cmd;
+  uint32_t id;
+};
 
 portMUX_TYPE kunci = portMUX_INITIALIZER_UNLOCKED;
-Kondisi  kondisiBersama = {};
-bool     kondisiSiap    = false;
-Perintah perintahMasuk  = TIDAK_ADA;
-uint32_t idMasuk        = 0;
-unsigned long wifiBerhasil  = 0;
-bool          pernahBerhasil = false;
+Keadaan bersama = {};
+Masuk perintahMasuk = { CMD_NONE, 0 };
+uint32_t perintahTerakhirDiterima = 0;
 
-struct Jaringan { char nama[33]; char sandi[64]; };
-struct PermintaanWifi { Jaringan jaringan; char nonce[33]; };
-QueueHandle_t antreanWifi = nullptr;
-volatile bool sedangAturWifi = false;
+bool gasEnabled = PAKAI_SENSOR_GAS;
+bool flameEnabled = PAKAI_SENSOR_API;
 
-char   barisUsb[300];
-size_t panjangUsb = 0;
-bool   barisTerlalu = false;
-char   nonceUsb[33] = "";
-unsigned long nonceDibuat = 0;
-bool   usbAktif = false;
-unsigned long usbTerakhir = 0;
-unsigned long usbKirim    = 0;
-Kondisi usbLama = {};
-
-Kondisi k = {};
-int  gasBaseline  = 0;
-bool manualClosed = false;
+bool warmup = false;
+unsigned long warmupStart = 0;
+int gasValue = 0;
+int gasBaseline = 0;
+int gasDelta = 0;
+int apiValue = 4095;
+bool gasAktif = false;
+bool apiAktif = false;
+unsigned long gasClearSince = 0;
+unsigned long apiClearSince = 0;
+bool bahaya = false;
+bool buzzerMuted = false;
+bool valveManual = false;
+unsigned long testUntil = 0;
+uint32_t ackId = 0;
+bool ackOk = true;
+int currentFreq = -1;
 unsigned long lastPrint = 0;
-unsigned long lastStep  = 0;
-int  patternStep = 0;
-int  currentFreq = -1;
 
-void buzzerIdle() {
-  digitalWrite(PIN_BUZZER, BUZZER_ACTIVE_LOW ? HIGH : LOW);
+String ssidEfektif;
+String sandiEfektif;
+String kunciEfektif;
+String serverEfektif;
+bool adaBaselineTersimpan = false;
+uint32_t baselineTersimpan = 0;
+
+volatile bool modeSetup = false;
+volatile bool mintaSetup = false;
+bool setupTertunda = false;
+unsigned long setupMintaPada = 0;
+int kodeHttpTerakhir = 0;
+
+WebServer webServer(80);
+DNSServer dnsServer;
+
+// ---------- Konfigurasi tersimpan (NVS) ----------
+void muatKonfigurasi() {
+  struct Jaringan { char nama[33]; char sandi[64]; };
+
+  Preferences prefWifi;
+  if (prefWifi.begin("wifi", true)) {
+    Jaringan simpanan;
+    if (prefWifi.getBytes("jaringan", &simpanan, sizeof(simpanan)) == sizeof(simpanan) && simpanan.nama[0] != '\0') {
+      ssidEfektif = String(simpanan.nama);
+      sandiEfektif = String(simpanan.sandi);
+    }
+    prefWifi.end();
+  }
+  if (ssidEfektif.length() == 0) {
+    ssidEfektif = WIFI_SSID;
+    sandiEfektif = WIFI_PASSWORD;
+  }
+
+  kunciEfektif = KUNCI_ALAT;
+  serverEfektif = SERVER_URL;
+  Preferences prefLpg;
+  if (prefLpg.begin("lpg", true)) {
+    if (prefLpg.isKey("kunci")) kunciEfektif = prefLpg.getString("kunci", KUNCI_ALAT);
+    if (prefLpg.isKey("server")) serverEfektif = prefLpg.getString("server", SERVER_URL);
+    if (prefLpg.isKey("baseline")) {
+      uint32_t nilai = prefLpg.getUInt("baseline", 0);
+      if (nilai >= 30 && nilai <= 4000) {
+        baselineTersimpan = nilai;
+        adaBaselineTersimpan = true;
+      }
+    }
+    prefLpg.end();
+  }
+  while (serverEfektif.endsWith("/")) serverEfektif.remove(serverEfektif.length() - 1);
 }
 
+void simpanBaseline(int nilai) {
+  Preferences pref;
+  if (pref.begin("lpg", false)) {
+    pref.putUInt("baseline", (uint32_t)nilai);
+    pref.end();
+    baselineTersimpan = nilai;
+    adaBaselineTersimpan = true;
+  }
+}
+
+// ---------- Output ----------
 void buzzerSet(int freq) {
   if (freq == currentFreq) return;
   currentFreq = freq;
   if (BUZZER_PASSIVE) {
-    if (freq > 0) tone(PIN_BUZZER, freq);
-    else { noTone(PIN_BUZZER); buzzerIdle(); }
+    if (freq > 0) {
+      tone(PIN_BUZZER, freq);
+    } else {
+      noTone(PIN_BUZZER);
+      digitalWrite(PIN_BUZZER, BUZZER_ACTIVE_LOW ? HIGH : LOW);
+    }
   } else {
-    if (freq > 0) digitalWrite(PIN_BUZZER, BUZZER_ACTIVE_LOW ? LOW : HIGH);
-    else          buzzerIdle();
+    bool on = freq > 0;
+    digitalWrite(PIN_BUZZER, (on != BUZZER_ACTIVE_LOW) ? HIGH : LOW);
   }
 }
 
-void setRelay(bool on) {
-  digitalWrite(PIN_RELAY, (on != RELAY_ACTIVE_LOW) ? HIGH : LOW);
+void setRelay(bool terbuka) {
+  bool level = RELAY_ACTIVE_LOW ? !terbuka : terbuka;
+  digitalWrite(PIN_RELAY, level ? HIGH : LOW);
 }
 
 int readAverage(int pin, int samples) {
   long total = 0;
-  for (int i = 0; i < samples; i++) { total += analogRead(pin); delay(5); }
-  return total / samples;
+  for (int i = 0; i < samples; i++) {
+    total += analogRead(pin);
+    delay(1);
+  }
+  return int(total / samples);
 }
 
-void playAlarm() {
-  if (k.alarmApi) {
-    buzzerSet(FLAME_FREQ);
-  } else {
-    unsigned long interval = (patternStep == 0) ? 400 : 150;
-    if (millis() - lastStep > interval) {
-      lastStep = millis();
-      patternStep = (patternStep + 1) % 2;
-    }
-    buzzerSet(patternStep == 0 ? BUZZER_FREQ : 0);
+const char* boolJson(bool value) {
+  return value ? "true" : "false";
+}
+
+const char* namaPerintah(Perintah p) {
+  switch (p) {
+    case CMD_MUTE: return "mute";
+    case CMD_UNMUTE: return "unmute";
+    case CMD_VALVE_CLOSE: return "valve_close";
+    case CMD_VALVE_OPEN: return "valve_open";
+    case CMD_BUZZER_TEST: return "buzzer_test";
+    case CMD_CALIBRATE: return "calibrate";
+    case CMD_WIFI_SETUP: return "wifi_setup";
+    default: return "-";
   }
 }
 
-bool tryReset(const char* sumber) {
-  if (k.adaGas || k.adaApi) {
-    Serial.println(">> Reset ditolak, masih berbahaya.");
-    return false;
-  }
-  k.alarmGas = false;
-  k.alarmApi = false;
-  manualClosed = false;
-  Serial.print(">> Alarm di-reset dari ");
-  Serial.println(sumber);
-  return true;
+Perintah teksKePerintah(const String& cmd) {
+  if (cmd == "mute") return CMD_MUTE;
+  if (cmd == "unmute") return CMD_UNMUTE;
+  if (cmd == "valve_close") return CMD_VALVE_CLOSE;
+  if (cmd == "valve_open") return CMD_VALVE_OPEN;
+  if (cmd == "buzzer_test") return CMD_BUZZER_TEST;
+  if (cmd == "calibrate") return CMD_CALIBRATE;
+  if (cmd == "wifi_setup") return CMD_WIFI_SETUP;
+  return CMD_NONE;
 }
 
-void jalankanPerintahDashboard() {
-  portENTER_CRITICAL(&kunci);
-  Perintah p = perintahMasuk;
-  uint32_t id = idMasuk;
-  perintahMasuk = TIDAK_ADA;
-  portEXIT_CRITICAL(&kunci);
-
-  if (p == TIDAK_ADA) return;
-  if (p == TUTUP) {
-    manualClosed = true;
-    k.berhasil = true;
-    Serial.println(">> Valve ditutup dari dashboard.");
-  } else {
-    k.berhasil = tryReset("dashboard");
-  }
-  k.ack = id;
-}
-
-void terimaPerintah(const char* teks) {
-  char* akhir = nullptr;
-  uint32_t id = strtoul(teks, &akhir, 10);
-  if (id == 0 || akhir == teks) return;
-  Perintah p = !strcmp(akhir, " tutup") ? TUTUP : !strcmp(akhir, " reset") ? RESET : TIDAK_ADA;
-  if (p == TIDAK_ADA) return;
-  portENTER_CRITICAL(&kunci);
-  if (id != idMasuk) {
-    perintahMasuk = p;
-    idMasuk = id;
-  }
-  portEXIT_CRITICAL(&kunci);
-}
-
-void tombolSerial(char c) {
-  if (c == 'r' || c == 'R') {
-    tryReset("Serial");
-  } else if ((c == 'b' || c == 'B') && !k.pemanasan) {
-    gasBaseline = readAverage(PIN_MQ, 50);
-    Serial.print(">> Baseline baru: ");
-    Serial.println(gasBaseline);
-  }
-}
-
-bool bacaHex(const char* hex, char* hasil, size_t kapasitas, size_t minimum) {
-  size_t n = strlen(hex);
-  if (n % 2 || n / 2 < minimum || n / 2 >= kapasitas) return false;
-  for (size_t i = 0; i < n; i += 2) {
-    if (!isxdigit((unsigned char)hex[i]) || !isxdigit((unsigned char)hex[i + 1])) return false;
-    char pasangan[] = { hex[i], hex[i + 1], 0 };
-    int v = strtol(pasangan, nullptr, 16);
-    if (v < 32 || v == 127) return false;
-    hasil[i / 2] = char(v);
-  }
-  hasil[n / 2] = 0;
-  return true;
-}
-
-void aturWifi(char* isi) {
-  char* sisa = nullptr;
-  char* nonce = strtok_r(isi, " ", &sisa);
-  char* nama  = strtok_r(nullptr, " ", &sisa);
-  char* sandi = strtok_r(nullptr, " ", &sisa);
-  if (!nonceUsb[0] || millis() - nonceDibuat > 10000) return;
-  PermintaanWifi p = {};
-  if (!nonce || strcmp(nonce, nonceUsb) || !nama || !sandi ||
-      !bacaHex(nama, p.jaringan.nama, sizeof(p.jaringan.nama), 1) ||
-      !bacaHex(sandi, p.jaringan.sandi, sizeof(p.jaringan.sandi), 8)) {
-    Serial.println("\nLPG1 INVALID");
+void kalibrasiUlang(const char* sumber) {
+  if (!gasEnabled || warmup) {
+    Serial.println(">> Kalibrasi ditolak: sensor gas belum siap.");
     return;
   }
-  strlcpy(p.nonce, nonceUsb, sizeof(p.nonce));
-  nonceUsb[0] = 0;
-  sedangAturWifi = true;
-  if (xQueueSend(antreanWifi, &p, 0) != pdTRUE) {
-    sedangAturWifi = false;
-    Serial.println("\nLPG1 BUSY");
-  }
-}
-
-void prosesBarisUsb(char* baris) {
-  if (!strcmp(baris, "LPG1 USB")) {
-    if (!usbAktif) usbKirim = millis() - KIRIM_MS;
-    usbAktif = true;
-    usbTerakhir = millis();
-  } else if (!strncmp(baris, "LPG1 CMD ", 9)) {
-    terimaPerintah(baris + 9);
-  } else if (!strcmp(baris, "LPG1 HELLO") || !strncmp(baris, "LPG1 SET ", 9)) {
-    if (k.alarmGas || k.alarmApi || sedangAturWifi) {
-      Serial.println("\nLPG1 BUSY");
-    } else if (baris[5] == 'H') {
-      snprintf(nonceUsb, sizeof(nonceUsb), "%08lx%08lx%08lx%08lx",
-               (unsigned long)esp_random(), (unsigned long)esp_random(),
-               (unsigned long)esp_random(), (unsigned long)esp_random());
-      nonceDibuat = millis();
-      Serial.printf("\nLPG1 READY %s %s\n", ID_ALAT, nonceUsb);
-    } else {
-      aturWifi(baris + 9);
-    }
-  }
-}
-
-void jalankanPerintahSerial() {
-  while (Serial.available()) {
-    char c = Serial.read();
-    if (c == '\n' || c == '\r') {
-      barisUsb[panjangUsb] = 0;
-      if (panjangUsb && !barisTerlalu) prosesBarisUsb(barisUsb);
-      panjangUsb = 0;
-      barisTerlalu = false;
-    } else if (panjangUsb == 0 && !barisTerlalu && strchr("rRbB", c)) {
-      tombolSerial(c);
-    } else if (panjangUsb < sizeof(barisUsb) - 1) {
-      barisUsb[panjangUsb++] = c;
-    } else {
-      barisTerlalu = true;
-    }
-  }
-}
-
-const char* yaTidak(bool b) { return b ? "true" : "false"; }
-
-void buatIsi(char* isi, size_t ukuran, const Kondisi& d) {
-  snprintf(isi, ukuran,
-    "{\"gas\":%d,\"naik\":%d,\"margin\":%d,\"api\":%d,\"batasApi\":%d,"
-    "\"adaGas\":%s,\"adaApi\":%s,\"alarmGas\":%s,\"alarmApi\":%s,"
-    "\"valveTutup\":%s,\"pemanasan\":%s,\"ack\":%lu,\"berhasil\":%s}",
-    d.gas, d.naik, GAS_MARGIN, d.api, FLAME_THRESHOLD,
-    yaTidak(d.adaGas), yaTidak(d.adaApi), yaTidak(d.alarmGas), yaTidak(d.alarmApi),
-    yaTidak(d.valveTutup), yaTidak(d.pemanasan), (unsigned long)d.ack, yaTidak(d.berhasil));
-}
-
-bool berubahPenting(const Kondisi& a, const Kondisi& b) {
-  return a.alarmGas != b.alarmGas || a.alarmApi != b.alarmApi ||
-         a.valveTutup != b.valveTutup || a.ack != b.ack;
-}
-
-void kirimLewatUsb() {
-  if (usbAktif && millis() - usbTerakhir > USB_MS) usbAktif = false;
-  if (!usbAktif || (!berubahPenting(k, usbLama) && millis() - usbKirim < KIRIM_MS)) return;
-  usbKirim = millis();
-  usbLama = k;
-  portENTER_CRITICAL(&kunci);
-  bool lewatWifi = pernahBerhasil && millis() - wifiBerhasil < USB_MS;
-  portEXIT_CRITICAL(&kunci);
-  if (lewatWifi) {
-    Serial.println("\nLPG1 WIFI");
+  if (bahaya) {
+    Serial.println(">> Kalibrasi ditolak: masih ada bahaya.");
     return;
   }
-  char isi[400];
-  buatIsi(isi, sizeof(isi), k);
-  Serial.printf("\nLPG1 DATA %s\n", isi);
+  gasBaseline = readAverage(PIN_GAS, 40);
+  gasValue = gasBaseline;
+  gasDelta = 0;
+  simpanBaseline(gasBaseline);
+  Serial.printf(">> Baseline gas baru (%s): %d ADC (tersimpan)\n", sumber, gasBaseline);
 }
 
-bool kirimKeServer(HTTPClient& http, WiFiClientSecure& client, const Kondisi& d) {
-  char isi[400];
-  buatIsi(isi, sizeof(isi), d);
-
-  if (!http.begin(client, String(SERVER_URL) + "/api/alat")) return false;
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-Kunci-Alat", KUNCI_ALAT);
-  int kode = http.POST((uint8_t*)isi, strlen(isi));
-  String balasan = (kode == 200) ? http.getString() : "";
-  http.end();
-
-  if (kode != 200) {
-    Serial.print("Gagal kirim ke server, kode ");
-    Serial.print(kode);
-    if (kode == 401)     Serial.println(" (KUNCI_ALAT tidak sama dengan di Render)");
-    else if (kode == 404) Serial.println(" (cek SERVER_URL)");
-    else if (kode < 0)   Serial.println(" (server tidak terjangkau, mungkin baru bangun)");
-    else                 Serial.println();
-    return false;
-  }
-
+void jalankanPerintahServer() {
+  Masuk p;
   portENTER_CRITICAL(&kunci);
-  wifiBerhasil = millis();
-  pernahBerhasil = true;
+  p = perintahMasuk;
+  perintahMasuk.cmd = CMD_NONE;
   portEXIT_CRITICAL(&kunci);
-  terimaPerintah(balasan.c_str());
-  return true;
-}
 
-void sambungWifi(const Jaringan& j) {
-  WiFi.disconnect();
-  if (j.nama[0]) WiFi.begin(j.nama, j.sandi);
-}
+  if (p.cmd == CMD_NONE || p.id == 0 || p.id == ackId) return;
 
-void cobaWifiBaru(Jaringan& jaringan, Preferences& simpanan, bool bisaSimpan) {
-  PermintaanWifi p;
-  if (xQueueReceive(antreanWifi, &p, 0) != pdTRUE) return;
-  const char* hasil = bisaSimpan ? "FAILED" : "STORAGE";
-  if (bisaSimpan) {
-    sambungWifi(p.jaringan);
-    unsigned long mulai = millis();
-    while (millis() - mulai < 20000) {
-      delay(250);
-      if (WiFi.status() != WL_CONNECTED || WiFi.SSID() != p.jaringan.nama) continue;
-      if (simpanan.putBytes("jaringan", &p.jaringan, sizeof(Jaringan)) == sizeof(Jaringan)) {
-        jaringan = p.jaringan;
-        hasil = "SAVED";
+  bool ok = true;
+  switch (p.cmd) {
+    case CMD_MUTE:
+      if (bahaya) buzzerMuted = true; else ok = false;
+      break;
+    case CMD_UNMUTE:
+      if (bahaya) buzzerMuted = false; else ok = false;
+      break;
+    case CMD_VALVE_CLOSE:
+      valveManual = true;
+      break;
+    case CMD_VALVE_OPEN:
+      if (bahaya) ok = false; else valveManual = false;
+      break;
+    case CMD_BUZZER_TEST:
+      if (bahaya) ok = false; else testUntil = millis() + TEST_BUZZER_MS;
+      break;
+    case CMD_CALIBRATE:
+      if (!gasEnabled || warmup || bahaya) {
+        ok = false;
       } else {
-        hasil = "STORAGE";
+        gasBaseline = readAverage(PIN_GAS, 40);
+        gasValue = gasBaseline;
+        gasDelta = 0;
+        simpanBaseline(gasBaseline);
       }
       break;
-    }
-    if (strcmp(hasil, "SAVED")) sambungWifi(jaringan);
+    case CMD_WIFI_SETUP:
+      if (bahaya) {
+        ok = false;
+      } else {
+        setupTertunda = true;
+        setupMintaPada = millis() + 1500;
+      }
+      break;
+    default:
+      ok = false;
+      break;
   }
-  Serial.printf("\nLPG1 %s %s\n", hasil, p.nonce);
-  memset(&p, 0, sizeof(p));
-  sedangAturWifi = false;
+  ackId = p.id;
+  ackOk = ok;
+  Serial.printf(">> Perintah #%lu (%s): %s\n", (unsigned long)p.id, namaPerintah(p.cmd), ok ? "OK" : "DITOLAK");
 }
 
-void tugasJaringan(void*) {
-  WiFiClientSecure client;
-  client.setCACert(ROOT_CA);
+void cekSerial() {
+  while (Serial.available() > 0) {
+    int c = Serial.read();
+    if (c == 'm' || c == 'M') {
+      if (bahaya) {
+        buzzerMuted = !buzzerMuted;
+        Serial.print(">> Buzzer ");
+        Serial.println(buzzerMuted ? "DIMATIKAN (alarm tetap aktif)" : "dinyalakan lagi");
+      } else {
+        Serial.println(">> Buzzer tidak sedang berbunyi.");
+      }
+    } else if (c == 'b' || c == 'B') {
+      kalibrasiUlang("serial");
+    } else if (c == 't' || c == 'T') {
+      if (bahaya) Serial.println(">> Tes buzzer dilewati: sedang ada bahaya.");
+      else {
+        testUntil = millis() + TEST_BUZZER_MS;
+        Serial.println(">> Tes buzzer 1,5 detik (pola tititititi).");
+      }
+    } else if (c == 'w' || c == 'W') {
+      if (bahaya) Serial.println(">> Mode atur Wi-Fi ditolak: sedang ada bahaya.");
+      else mintaSetup = true;
+    } else if (c == 'h' || c == 'H' || c == '?') {
+      Serial.println("Serial: m = matikan/nyalakan buzzer, b = kalibrasi gas, t = tes buzzer, w = atur Wi-Fi, h = bantuan");
+    }
+  }
+}
+
+void bacaSensor() {
+  if (warmup && millis() - warmupStart >= WARMUP_MS) {
+    if (adaBaselineTersimpan) {
+      gasBaseline = baselineTersimpan;
+      Serial.print("Sistem siap. Baseline gas tersimpan: ");
+      Serial.println(gasBaseline);
+    } else {
+      gasBaseline = readAverage(PIN_GAS, 40);
+      simpanBaseline(gasBaseline);
+      Serial.print("Sistem siap. Baseline gas baru: ");
+      Serial.println(gasBaseline);
+    }
+    warmup = false;
+    gasAktif = false;
+    gasClearSince = 0;
+    if (!bahaya) {
+      buzzerSet(BUZZER_FREQ);
+      delay(100);
+      buzzerSet(0);
+      currentFreq = -1;
+    }
+  }
+
+  gasValue = gasEnabled ? readAverage(PIN_GAS, 6) : 0;
+  apiValue = flameEnabled ? readAverage(PIN_API, 6) : 4095;
+  gasDelta = gasEnabled ? (gasValue - gasBaseline) : 0;
+
+  if (!gasEnabled || warmup) {
+    gasAktif = false;
+    gasClearSince = 0;
+  } else {
+    bool trigger = gasDelta > GAS_MARGIN;
+    bool clearEnough = gasDelta <= (GAS_MARGIN - GAS_HYSTERESIS);
+    if (trigger) {
+      gasAktif = true;
+      gasClearSince = 0;
+    } else if (gasAktif && clearEnough) {
+      if (!gasClearSince) gasClearSince = millis();
+      if (millis() - gasClearSince >= CLEAR_DELAY_MS) {
+        gasAktif = false;
+        gasClearSince = 0;
+      }
+    } else if (!gasAktif || !clearEnough) {
+      gasClearSince = 0;
+    }
+  }
+
+  if (!flameEnabled) {
+    apiAktif = false;
+    apiClearSince = 0;
+  } else {
+    bool trigger = apiValue < FLAME_THRESHOLD;
+    bool clearEnough = apiValue >= (FLAME_THRESHOLD + FLAME_HYSTERESIS);
+    if (trigger) {
+      apiAktif = true;
+      apiClearSince = 0;
+    } else if (apiAktif && clearEnough) {
+      if (!apiClearSince) apiClearSince = millis();
+      if (millis() - apiClearSince >= FLAME_CLEAR_MS) {
+        apiAktif = false;
+        apiClearSince = 0;
+      }
+    } else if (!apiAktif || !clearEnough) {
+      apiClearSince = 0;
+    }
+  }
+
+  bahaya = gasAktif || apiAktif;
+  if (!bahaya) buzzerMuted = false;
+}
+
+void kendalikanKeluaran() {
+  bool valveTutup = bahaya || valveManual;
+  setRelay(!valveTutup);
+
+  if (bahaya) {
+    digitalWrite(PIN_LED, (millis() / 150) % 2 ? HIGH : LOW);
+  } else {
+    digitalWrite(PIN_LED, (testUntil && (long)(millis() - testUntil) < 0) ? HIGH : LOW);
+  }
+
+  bool nyala = false;
+  if (bahaya && !buzzerMuted) {
+    nyala = true;
+    if (apiAktif) {
+      bool on = (millis() % (FLAME_BEEP_MS * 2)) < FLAME_BEEP_MS;
+      buzzerSet(on ? FLAME_FREQ : 0);
+    } else {
+      bool on = (millis() % (GAS_BEEP_MS * 2)) < GAS_BEEP_MS;
+      buzzerSet(on ? BUZZER_FREQ : 0);
+    }
+  } else if (!bahaya && testUntil && (long)(millis() - testUntil) < 0) {
+    nyala = true;
+    bool on = (millis() % (GAS_BEEP_MS * 2)) < GAS_BEEP_MS;
+    buzzerSet(on ? BUZZER_FREQ : 0);
+  } else {
+    if (testUntil && (long)(millis() - testUntil) >= 0) testUntil = 0;
+    buzzerSet(0);
+  }
+
+  portENTER_CRITICAL(&kunci);
+  bersama.gas = gasValue;
+  bersama.gasBaseline = gasBaseline;
+  bersama.gasDelta = gasDelta;
+  bersama.gasMargin = GAS_MARGIN;
+  bersama.api = apiValue;
+  bersama.flameThreshold = FLAME_THRESHOLD;
+  bersama.gasEnabled = gasEnabled;
+  bersama.flameEnabled = flameEnabled;
+  bersama.warmup = warmup;
+  bersama.warmupLeft = warmup ? (uint32_t)((WARMUP_MS - (millis() - warmupStart) + 999) / 1000) : 0;
+  bersama.adaGas = gasAktif;
+  bersama.adaApi = apiAktif;
+  bersama.bahaya = bahaya;
+  bersama.buzzerMuted = buzzerMuted;
+  bersama.buzzerNyala = nyala;
+  bersama.valveTutup = valveTutup;
+  bersama.valveManual = valveManual;
+  bersama.uptime = millis() / 1000;
+  bersama.cmdId = ackId;
+  bersama.cmdOk = ackOk;
+  portEXIT_CRITICAL(&kunci);
+}
+
+void cetakStatus() {
+  if (millis() - lastPrint < 2000) return;
+  lastPrint = millis();
+  Serial.printf("Gas: %d (naik %+d, batas +%d)%s | Api: %d%s | WiFi: %s | Buzzer: ",
+                gasValue, gasDelta, GAS_MARGIN, gasEnabled ? "" : " [nonaktif]",
+                apiValue, flameEnabled ? "" : " [nonaktif]",
+                WiFi.status() == WL_CONNECTED ? "OK" : "putus");
+  if (bahaya && !buzzerMuted) Serial.print("BUNYI");
+  else if (bahaya && buzzerMuted) Serial.print("DIMATIKAN");
+  else if (!bahaya && testUntil && (long)(millis() - testUntil) < 0) Serial.print("TES");
+  else Serial.print("siap");
+  Serial.print(" | Katup: ");
+  if (bahaya || valveManual) Serial.print("TERTUTUP"); else Serial.print("terbuka");
+  Serial.print(" | Status: ");
+  if (warmup) {
+    Serial.printf("Pemanasan (%lu dtk)\n", (unsigned long)((WARMUP_MS - (millis() - warmupStart) + 999) / 1000));
+  } else if (bahaya) {
+    if (gasAktif && apiAktif) Serial.println("BAHAYA - GAS & API");
+    else if (apiAktif) Serial.println("BAHAYA - API");
+    else Serial.println("BAHAYA - GAS");
+  } else if (valveManual) {
+    Serial.println("Aman (katup ditutup manual)");
+  } else {
+    Serial.println("AMAN");
+  }
+}
+
+// ---------- Telemetri & jaringan ----------
+void buatJson(char* out, size_t size, const Keadaan& d, int rssi, const char* ip, const char* ssid) {
+  char ssidAman[40];
+  size_t j = 0;
+  for (size_t i = 0; ssid[i] && j < sizeof(ssidAman) - 1; i++) {
+    char c = ssid[i];
+    if (c == '"' || c == '\\' || c < 32) c = '\'';
+    ssidAman[j++] = c;
+  }
+  ssidAman[j] = 0;
+
+  snprintf(out, size,
+    "{\"fw\":\"%s\",\"id\":\"%s\",\"gas\":%d,\"gasBaseline\":%d,\"gasDelta\":%d,"
+    "\"gasMargin\":%d,\"gasEnabled\":%s,\"api\":%d,\"flameThreshold\":%d,"
+    "\"flameEnabled\":%s,\"warmup\":%s,\"warmupLeft\":%lu,\"adaGas\":%s,"
+    "\"adaApi\":%s,\"bahaya\":%s,\"buzzerMuted\":%s,\"buzzerNyala\":%s,"
+    "\"valveTutup\":%s,\"valveManual\":%s,\"uptime\":%lu,\"rssi\":%d,"
+    "\"ip\":\"%s\",\"ssid\":\"%s\",\"cmdId\":%lu,\"cmdOk\":%s}",
+    FIRMWARE, ID_ALAT, d.gas, d.gasBaseline, d.gasDelta, d.gasMargin,
+    boolJson(d.gasEnabled), d.api, d.flameThreshold, boolJson(d.flameEnabled),
+    boolJson(d.warmup), (unsigned long)d.warmupLeft, boolJson(d.adaGas),
+    boolJson(d.adaApi), boolJson(d.bahaya), boolJson(d.buzzerMuted),
+    boolJson(d.buzzerNyala), boolJson(d.valveTutup), boolJson(d.valveManual),
+    (unsigned long)d.uptime, rssi, ip, ssidAman,
+    (unsigned long)d.cmdId, boolJson(d.cmdOk));
+}
+
+void prosesBalasan(const String& reply, uint32_t* lastCmd) {
+  int cmdKey = reply.indexOf("\"cmd\"");
+  int idKey = reply.indexOf("\"id\"");
+  if (cmdKey < 0 || idKey < 0) return;
+
+  int colon = reply.indexOf(':', cmdKey);
+  if (colon < 0) return;
+  int pos = colon + 1;
+  while (pos < (int)reply.length() && reply[pos] == ' ') pos++;
+  if (pos >= (int)reply.length() || reply[pos] != '"') return;
+  int endQuote = reply.indexOf('"', pos + 1);
+  if (endQuote < 0) return;
+  String cmd = reply.substring(pos + 1, endQuote);
+
+  int idColon = reply.indexOf(':', idKey);
+  if (idColon < 0) return;
+  unsigned long id = strtoul(reply.c_str() + idColon + 1, nullptr, 10);
+  Perintah p = teksKePerintah(cmd);
+  if (p == CMD_NONE || id == 0) return;
+
+  portENTER_CRITICAL(&kunci);
+  if ((uint32_t)id != *lastCmd) {
+    perintahMasuk.cmd = p;
+    perintahMasuk.id = (uint32_t)id;
+    *lastCmd = (uint32_t)id;
+  }
+  portEXIT_CRITICAL(&kunci);
+}
+
+bool kirimKeServer(const char* body, bool https, HTTPClient& http,
+                   WiFiClientSecure& secureClient, WiFiClient& plainClient,
+                   uint32_t* lastCmd) {
+  String url = serverEfektif + "/api/alat";
+  bool started = https ? http.begin(secureClient, url) : http.begin(plainClient, url);
+  if (!started) {
+    Serial.println("Gagal memulai koneksi HTTP.");
+    return false;
+  }
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Kunci-Alat", kunciEfektif);
+  int code = http.POST((uint8_t*)body, strlen(body));
+  kodeHttpTerakhir = code;
+  String reply = (code == 200) ? http.getString() : "";
+  http.end();
+
+  if (code != 200) {
+    Serial.printf("Gagal kirim ke server (kode %d)", code);
+    if (code == 401) Serial.print(" - KUNCI_ALAT tidak sama dengan server (atur lewat mode Wi-Fi / dashboard)");
+    else if (code == 404) Serial.print(" - cek alamat server");
+    else if (code < 0) Serial.print(" - server tidak terjangkau / sedang bangun");
+    Serial.println();
+    return false;
+  }
+
+  prosesBalasan(reply, lastCmd);
+  return true;
+}
+
+void tugasJaringan(void* param) {
+  bool https = serverEfektif.startsWith("https://");
+  WiFiClientSecure secureClient;
+  WiFiClient plainClient;
+  if (https) secureClient.setCACert(ROOT_CA);
+
   HTTPClient http;
   http.setReuse(true);
-  http.setConnectTimeout(10000);
-  http.setTimeout(10000);
+  http.setConnectTimeout(15000);
+  http.setTimeout(30000);
+
+  if (ssidEfektif.length() == 0) {
+    Serial.println("Wi-Fi belum diatur. Mode atur Wi-Fi akan dibuka.");
+    mintaSetup = true;
+    for (;;) delay(250);
+  }
 
   WiFi.mode(WIFI_STA);
-  Preferences simpanan;
-  bool bisaSimpan = simpanan.begin("wifi", false);
-  Jaringan jaringan = {};
-  if (!bisaSimpan || simpanan.getBytes("jaringan", &jaringan, sizeof(jaringan)) != sizeof(jaringan)) {
-    strlcpy(jaringan.nama, WIFI_SSID, sizeof(jaringan.nama));
-    strlcpy(jaringan.sandi, WIFI_PASSWORD, sizeof(jaringan.sandi));
-  }
-  sambungWifi(jaringan);
-  unsigned long terakhirCoba = millis();
-  unsigned long terakhirKirim = 0;
-  bool tadiTerhubung = false;
-  Kondisi lama = {};
+  WiFi.begin(ssidEfektif.c_str(), sandiEfektif.c_str());
+  unsigned long bootConnectStart = millis();
+  bool bootPhase = true;
+  bool wasConnected = false;
+  bool timeSyncStarted = false;
+  bool hasLast = false;
+  Keadaan last = {};
+  uint32_t lastCmd = 0;
+  unsigned long lastSent = 0;
+  unsigned long lastWifiTry = 0;
+  unsigned long disconnectedSince = 0;
+  int authFailures = 0;
 
   for (;;) {
-    cobaWifiBaru(jaringan, simpanan, bisaSimpan);
-    bool terhubung = WiFi.status() == WL_CONNECTED;
-    if (terhubung != tadiTerhubung) {
-      tadiTerhubung = terhubung;
-      if (terhubung) { Serial.print("WiFi terhubung, IP: "); Serial.println(WiFi.localIP()); }
-      else Serial.println("WiFi terputus, alarm lokal tetap jalan.");
+    if (modeSetup) {
+      delay(200);
+      continue;
     }
-    if (!terhubung) {
-      if (jaringan.nama[0] && millis() - terakhirCoba > 30000) {
-        terakhirCoba = millis();
-        Serial.println("Mencoba WiFi lagi...");
-        sambungWifi(jaringan);
+
+    bool connected = WiFi.status() == WL_CONNECTED;
+    if (connected) {
+      if (!wasConnected) {
+        wasConnected = true;
+        bootPhase = false;
+        disconnectedSince = 0;
+        Serial.print("WiFi terhubung: ");
+        Serial.print(ssidEfektif);
+        Serial.print(", IP: ");
+        Serial.println(WiFi.localIP());
+        if (https && !timeSyncStarted) {
+          configTime(0, 0, "pool.ntp.org", "time.google.com");
+          timeSyncStarted = true;
+        }
+      }
+    } else {
+      if (wasConnected) {
+        wasConnected = false;
+        disconnectedSince = millis();
+        Serial.println("WiFi terputus. Alarm lokal tetap berjalan.");
+      }
+      if (bootPhase) {
+        if (millis() - bootConnectStart > WIFI_BOOT_TIMEOUT_MS) {
+          bootPhase = false;
+          Serial.println("WiFi gagal tersambung. Membuka mode atur Wi-Fi.");
+          mintaSetup = true;
+        }
+        delay(200);
+        continue;
+      }
+      if (disconnectedSince && millis() - disconnectedSince > WIFI_DOWN_SETUP_MS) {
+        disconnectedSince = 0;
+        Serial.println("WiFi lama tidak kembali. Membuka mode atur Wi-Fi.");
+        mintaSetup = true;
+        delay(200);
+        continue;
+      }
+      if (millis() - lastWifiTry > 10000) {
+        lastWifiTry = millis();
+        WiFi.disconnect();
+        WiFi.begin(ssidEfektif.c_str(), sandiEfektif.c_str());
       }
       delay(200);
       continue;
     }
-    terakhirCoba = millis();
 
+    if (https && time(nullptr) < 1700000000) {
+      if (millis() - lastWifiTry > 10000) {
+        lastWifiTry = millis();
+        configTime(0, 0, "pool.ntp.org", "time.google.com");
+      }
+      delay(300);
+      continue;
+    }
+
+    Keadaan d;
     portENTER_CRITICAL(&kunci);
-    Kondisi d = kondisiBersama;
-    bool siap = kondisiSiap;
+    d = bersama;
     portEXIT_CRITICAL(&kunci);
 
-    bool berubah = berubahPenting(d, lama);
-    if (siap && (berubah || millis() - terakhirKirim >= KIRIM_MS)) {
-      if (kirimKeServer(http, client, d)) lama = d;
-      else delay(2000);
-      terakhirKirim = millis();
+    bool important = !hasLast ||
+                     d.bahaya != last.bahaya ||
+                     d.adaGas != last.adaGas ||
+                     d.adaApi != last.adaApi ||
+                     d.buzzerMuted != last.buzzerMuted ||
+                     d.valveTutup != last.valveTutup ||
+                     d.warmup != last.warmup ||
+                     d.cmdId != last.cmdId;
+
+    if (!important && millis() - lastSent < KIRIM_MS) {
+      delay(10);
+      continue;
     }
-    delay(50);
+
+    IPAddress ip = WiFi.localIP();
+    char ipStr[20];
+    snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+    char body[700];
+    buatJson(body, sizeof(body), d, WiFi.RSSI(), ipStr, ssidEfektif.c_str());
+
+    bool ok = kirimKeServer(body, https, http, secureClient, plainClient, &lastCmd);
+    lastSent = millis();
+    if (ok) {
+      authFailures = 0;
+      last = d;
+      hasLast = true;
+    } else {
+      if (kodeHttpTerakhir == 401) {
+        authFailures++;
+        if (authFailures >= 3) {
+          authFailures = 0;
+          Serial.println("Kunci alat ditolak server 3x. Membuka mode atur Wi-Fi...");
+          mintaSetup = true;
+        }
+      }
+      delay(1200);
+    }
   }
 }
 
+// ---------- Mode atur Wi-Fi (hotspot sendiri) ----------
+#include "setup_page.h"
+
+
+String halamanPesan(const char* judul, const String& pesan, bool sukses) {
+  String html = F("<!doctype html><html lang='id'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>LPG Guard</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;color:#f3f5f4;background:radial-gradient(80% 50% at 0% 0%,#8deab455,transparent 70%),#141719;padding:20px}.card{max-width:420px;background:#202427;border:1px solid #ffffff1a;border-radius:28px;padding:26px;text-align:center}.ico{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;margin:0 auto 14px;font-size:30px;background:#8deab424;color:#8deab4}.ico.bad{background:#ff8f8724;color:#ff8f87}h1{font-size:24px;margin:0 0 10px}p{color:#c9d2cf;line-height:1.55;margin:0 0 18px;font-size:14.5px}a{color:#0b1418;background:#8deab4;text-decoration:none;font-weight:800;padding:12px 20px;border-radius:999px;display:inline-block}</style></head><body><div class='card'><div class='ico");
+  html += sukses ? F("'>&#10003;</div>") : F(" bad'>&#33;</div>");
+  html += F("<h1>");
+  html += judul;
+  html += F("</h1><p>");
+  html += pesan;
+  html += F("</p><a href='/'>Kembali</a></div></body></html>");
+  return html;
+}
+
+String jsonAman(const String& s) {
+  String out;
+  out.reserve(s.length() + 8);
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\') out += '\\';
+    if ((unsigned char)c >= 32) out += c;
+  }
+  return out;
+}
+
+String htmlAman(const String& s) {
+  String out;
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '&') out += F("&amp;");
+    else if (c == '<') out += F("&lt;");
+    else if (c == '>') out += F("&gt;");
+    else if (c == '"') out += F("&quot;");
+    else if (c == '\'') out += F("&#39;");
+    else out += c;
+  }
+  return out;
+}
+
+void tanganiHalamanSetup() {
+  String page = FPSTR(HALAMAN_SETUP);
+  page.replace("{{SSID}}", htmlAman(ssidEfektif));
+  page.replace("{{SERVER}}", htmlAman(serverEfektif));
+  bool kunciKurang = kunciEfektif.length() < 16 || kunciEfektif == "GANTI_KUNCI_ALAT_MINIMAL_16_KARAKTER";
+  page.replace("{{KEYNOTE}}", kunciKurang
+    ? "Kunci belum diatur. Tempel KUNCI_ALAT dari dashboard Render (minimal 16 karakter)."
+    : "Kunci sudah tersimpan. Kosongkan kolom ini jika tidak ingin mengubahnya.");
+  webServer.send(200, "text/html; charset=utf-8", page);
+}
+
+void tanganiScan() {
+  int n = WiFi.scanNetworks();
+  String json = "[";
+  int count = 0;
+  for (int i = 0; i < n && count < 25; i++) {
+    String nama = WiFi.SSID(i);
+    if (nama.length() == 0) continue;
+    if (count) json += ',';
+    json += "{\"s\":\"" + jsonAman(nama) + "\",\"r\":" + String(WiFi.RSSI(i)) +
+            ",\"e\":" + String(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? 0 : 1) + "}";
+    count++;
+  }
+  json += "]";
+  WiFi.scanDelete();
+  webServer.send(200, "application/json", json);
+}
+
+void tanganiSimpan() {
+  String ssid = webServer.arg("ssid");
+  String pass = webServer.arg("pass");
+  String kunci = webServer.arg("kunci");
+  String server = webServer.arg("server");
+  ssid.trim();
+  kunci.trim();
+  server.trim();
+
+  if (ssid.length() == 0 || ssid.length() > 32) {
+    webServer.send(200, "text/html; charset=utf-8",
+                   halamanPesan("Nama Wi-Fi belum benar", "Nama Wi-Fi wajib diisi dan maksimal 32 karakter.", false));
+    return;
+  }
+  if (pass.length() > 64) {
+    webServer.send(200, "text/html; charset=utf-8",
+                   halamanPesan("Sandi terlalu panjang", "Sandi Wi-Fi maksimal 64 karakter.", false));
+    return;
+  }
+  if (kunci.length() > 0 && kunci.length() < 16) {
+    webServer.send(200, "text/html; charset=utf-8",
+                   halamanPesan("Kunci alat terlalu pendek", "KUNCI_ALAT minimal 16 karakter. Salin ulang dari dashboard Render.", false));
+    return;
+  }
+  if (server.length() > 0 && !server.startsWith("http://") && !server.startsWith("https://")) {
+    webServer.send(200, "text/html; charset=utf-8",
+                   halamanPesan("Alamat server tidak valid", "Alamat server harus diawali http:// atau https://.", false));
+    return;
+  }
+  if (server.length() > 0) {
+    while (server.endsWith("/")) server.remove(server.length() - 1);
+  }
+
+  struct Jaringan { char nama[33]; char sandi[64]; };
+  Jaringan conf;
+  memset(&conf, 0, sizeof(conf));
+  strlcpy(conf.nama, ssid.c_str(), sizeof(conf.nama));
+  strlcpy(conf.sandi, pass.c_str(), sizeof(conf.sandi));
+
+  Preferences prefWifi;
+  if (prefWifi.begin("wifi", false)) {
+    prefWifi.putBytes("jaringan", &conf, sizeof(conf));
+    prefWifi.end();
+  }
+  Preferences prefLpg;
+  if (prefLpg.begin("lpg", false)) {
+    if (kunci.length() > 0) prefLpg.putString("kunci", kunci);
+    if (server.length() > 0) prefLpg.putString("server", server);
+    prefLpg.end();
+  }
+
+  String pesan = "Wi-Fi <b>" + htmlAman(ssid) + "</b> tersimpan. ESP32 akan restart dan menyambung otomatis. Jika berhasil, perangkat muncul online di dashboard.";
+  webServer.send(200, "text/html; charset=utf-8", halamanPesan("Tersimpan", pesan, true));
+  delay(1200);
+  ESP.restart();
+}
+
+void masukModeSetup() {
+  modeSetup = true;
+  buzzerSet(0);
+  currentFreq = -1;
+  valveManual = false;
+  setRelay(true);
+  digitalWrite(PIN_LED, LOW);
+
+  WiFi.disconnect(true);
+  delay(250);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(AP_NAMA);
+  IPAddress ip = WiFi.softAPIP();
+  dnsServer.start(53, "*", ip);
+
+  webServer.on("/", HTTP_GET, tanganiHalamanSetup);
+  webServer.on("/scan", HTTP_GET, tanganiScan);
+  webServer.on("/save", HTTP_POST, tanganiSimpan);
+  webServer.onNotFound(tanganiHalamanSetup);
+  webServer.begin();
+
+  Serial.println();
+  Serial.println("=== MODE ATUR WI-FI ===");
+  Serial.print("Sambungkan HP ke Wi-Fi: ");
+  Serial.println(AP_NAMA);
+  Serial.print("Lalu buka: http://");
+  Serial.println(ip);
+  Serial.println("Tekan tombol reset / tunggu 5 menit untuk keluar dari mode ini.");
+
+  unsigned long mulai = millis();
+  while (true) {
+    dnsServer.processNextRequest();
+    webServer.handleClient();
+    digitalWrite(PIN_LED, (millis() / 400) % 2 ? HIGH : LOW);
+    delay(5);
+    if (millis() - mulai > SETUP_TIMEOUT_MS) {
+      Serial.println("Mode atur Wi-Fi selesai tanpa perubahan. Restart...");
+      delay(300);
+      ESP.restart();
+    }
+  }
+}
+
+// ---------- Setup & loop ----------
 void setup() {
-  Serial.setRxBufferSize(512);
   Serial.begin(115200);
+  delay(200);
+
+  muatKonfigurasi();
 
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_RELAY, OUTPUT);
@@ -402,58 +902,49 @@ void setup() {
   digitalWrite(PIN_LED, LOW);
   setRelay(true);
 
-  k.pemanasan = true;
-  Serial.println("Pemanasan sensor gas 60 detik. Deteksi api sudah aktif.");
-  Serial.println("Serial: 'r' reset, 'b' kalibrasi ulang.");
+  warmup = gasEnabled;
+  warmupStart = millis();
+  if (!gasEnabled) gasBaseline = 0;
 
-  antreanWifi = xQueueCreate(1, sizeof(PermintaanWifi));
-  xTaskCreatePinnedToCore(tugasJaringan, "jaringan", 12288, nullptr, 1, nullptr, 0);
+  bersama.gasEnabled = gasEnabled;
+  bersama.flameEnabled = flameEnabled;
+  bersama.gasMargin = GAS_MARGIN;
+  bersama.flameThreshold = FLAME_THRESHOLD;
+  bersama.api = 4095;
+  bersama.bahaya = false;
+
+  Serial.println();
+  Serial.println("LPG GUARD ESP32 v2.1");
+  Serial.printf("Sensor gas: %s | Sensor api: %s\n", gasEnabled ? "AKTIF" : "nonaktif", flameEnabled ? "AKTIF" : "nonaktif");
+  Serial.printf("Server: %s | ID alat: %s\n", serverEfektif.c_str(), ID_ALAT);
+  bool kunciKurang = kunciEfektif.length() < 16 || kunciEfektif == "GANTI_KUNCI_ALAT_MINIMAL_16_KARAKTER";
+  Serial.printf("Kunci alat: %s\n", kunciKurang ? "BELUM DIATUR (atur lewat mode Wi-Fi)" : "tersimpan");
+  if (ssidEfektif.length() > 0) Serial.printf("Wi-Fi tersimpan: %s\n", ssidEfektif.c_str());
+  else Serial.println("Wi-Fi belum diatur. Mode atur Wi-Fi akan dibuka.");
+  if (gasEnabled) Serial.println("Pemanasan sensor gas 60 detik. Deteksi api tetap aktif bila sensornya dipasang.");
+  Serial.println("Serial: m = buzzer, b = kalibrasi gas, t = tes buzzer, w = atur Wi-Fi, h = bantuan");
+
+  xTaskCreatePinnedToCore(tugasJaringan, "jaringan", 16384, nullptr, 1, nullptr, 0);
 }
 
 void loop() {
-  if (k.pemanasan && millis() >= WARMUP_MS) {
-    gasBaseline = readAverage(PIN_MQ, 50);
-    k.pemanasan = false;
-    Serial.print("Sistem siap. Baseline gas: ");
-    Serial.println(gasBaseline);
-    if (!k.alarmApi) { buzzerSet(BUZZER_FREQ); delay(150); buzzerSet(0); }
+  bacaSensor();
+  jalankanPerintahServer();
+  cekSerial();
+  kendalikanKeluaran();
+  cetakStatus();
+
+  if (setupTertunda && (long)(millis() - setupMintaPada) >= 0) {
+    setupTertunda = false;
+    if (!bahaya) masukModeSetup();
   }
-
-  k.gas    = readAverage(PIN_MQ, 10);
-  k.api    = readAverage(PIN_FLAME, 10);
-  k.naik   = k.pemanasan ? 0 : k.gas - gasBaseline;
-  k.adaGas = !k.pemanasan && k.naik > GAS_MARGIN;
-  k.adaApi = k.api < FLAME_THRESHOLD;
-  if (k.adaGas) k.alarmGas = true;
-  if (k.adaApi) k.alarmApi = true;
-
-  jalankanPerintahDashboard();
-  jalankanPerintahSerial();
-
-  bool alarm = k.alarmGas || k.alarmApi;
-  k.valveTutup = alarm || manualClosed;
-  setRelay(!k.valveTutup);
-  digitalWrite(PIN_LED, k.valveTutup ? HIGH : LOW);
-  if (alarm) playAlarm();
-  else       buzzerSet(0);
-
-  portENTER_CRITICAL(&kunci);
-  kondisiBersama = k;
-  kondisiSiap = true;
-  portEXIT_CRITICAL(&kunci);
-  kirimLewatUsb();
-
-  if (millis() - lastPrint > 500) {
-    lastPrint = millis();
-    Serial.printf("Gas: %d (naik %d) | Api: %d | WiFi: %s | Status: ",
-                  k.gas, k.naik, k.api, WiFi.status() == WL_CONNECTED ? "OK" : "putus");
-    if (k.adaApi)            Serial.println("BAHAYA - API!");
-    else if (k.adaGas)       Serial.println("BAHAYA - GAS!");
-    else if (alarm)          Serial.println("Alarm aktif (reset via r atau dashboard)");
-    else if (k.pemanasan)    Serial.println("Pemanasan");
-    else if (manualClosed)   Serial.println("Valve ditutup manual");
-    else                     Serial.println("Aman");
+  if (mintaSetup) {
+    if (!bahaya) {
+      mintaSetup = false;
+      masukModeSetup();
+    }
   }
+  delay(4);
 }
 
 const char ROOT_CA[] = R"CERT(

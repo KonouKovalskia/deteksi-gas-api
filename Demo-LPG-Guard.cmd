@@ -1,7 +1,6 @@
 @echo off
-setlocal
-cd /d "%~dp0backend"
-echo LPG Guard - SIMULASI lokal
-echo Buka http://127.0.0.1:8787 sesudah server siap. Tekan Ctrl+C untuk berhenti.
-node src/server.js --demo
-if errorlevel 1 pause
+cd /d "%~dp0"
+echo Menjalankan LPG Guard mode demo...
+start "" http://127.0.0.1:8787
+node server.js --demo
+pause

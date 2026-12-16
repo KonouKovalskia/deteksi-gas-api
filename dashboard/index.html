@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141719">
+  <meta name="description" content="LPG Guard — panel pemantau gas dan api ESP32.">
+  <title>LPG Guard</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <script src="/theme-boot.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-gas" viewBox="0 0 24 24"><path d="M3 8c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 16c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5Z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M8.7 3A6 6 0 0 1 18 8c0 2.2.4 4 1 5.3M17 17H3s3-2 3-9c0-.5.06-1 .17-1.46M10.3 21a1.94 1.94 0 0 0 3.4 0M2 2l20 20"/></symbol>
+    <symbol id="i-valve" viewBox="0 0 24 24"><circle cx="12" cy="14" r="4"/><path d="M12 10V4M8 4h8M5 14H3M21 14h-2"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 8L9 4l-3 8H2"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9 21v-6h6v6"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m22 4-10 10.01-3-3"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.85a10 10 0 0 1 5.17-2.7"/><path d="M14.83 10.15A10 10 0 0 1 19 12.85"/><path d="M1.4 9a16 16 0 0 1 4.2-2.8"/><path d="M10.7 5.1A16 16 0 0 1 22.6 9"/><path d="M12 20h.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></symbol>
+  </svg>
+
+  <!-- ================= LOGIN ================= -->
+  <div id="login-view" class="login" hidden>
+    <section class="login-hero">
+      <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="login-hero-inner">
+        <div class="brand brand-light">
+          <span class="brand-badge" aria-hidden="true"><svg><use href="#i-flame"/></svg></span>
+          <span class="brand-word">LPG<strong>GUARD</strong></span>
+        </div>
+        <p class="hero-kicker">Panel pemantau gas &amp; api</p>
+        <h1 class="login-title">Waspada gas.<br><span>Tenang kendali.</span></h1>
+        <p class="login-sub">Pantau sensor gas dan api ESP32 dari HP atau laptop. Buzzer bisa dimatikan kapan saja, katup menutup otomatis, dan alarm kembali hijau sendiri begitu kondisi aman.</p>
+        <ul class="login-features">
+          <li>
+            <span class="feature-ico"><svg><use href="#i-bell-off"/></svg></span>
+            <span><strong>Matikan buzzer sekali tekan</strong><small>Suara berhenti tanpa mengunci alarm.</small></span>
+          </li>
+          <li>
+            <span class="feature-ico"><svg><use href="#i-shield"/></svg></span>
+            <span><strong>Pulih otomatis</strong><small>Hijau lagi begitu gas dan api hilang.</small></span>
+          </li>
+          <li>
+            <span class="feature-ico"><svg><use href="#i-wifi"/></svg></span>
+            <span><strong>Atur Wi-Fi tanpa laptop</strong><small>Hotspot LPG-Guard-Setup langsung dari HP.</small></span>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <section class="login-panel">
+      <form id="login-form" class="login-card" novalidate>
+        <div class="brand login-card-brand">
+          <span class="brand-badge" aria-hidden="true"><svg><use href="#i-flame"/></svg></span>
+          <span class="brand-word">LPG<strong>GUARD</strong></span>
+        </div>
+        <h2>Masuk</h2>
+        <p class="login-note">Gunakan akun operator atau pemantau.</p>
+        <div id="login-demo" class="demo-box" hidden>
+          <strong>Mode demo lokal</strong>
+          <span>Klik salah satu akun untuk mengisi otomatis:</span>
+          <div class="demo-accounts">
+            <button type="button" class="mini-pill" data-demo-user="operator" data-demo-pass="operator-demo">Operator</button>
+            <button type="button" class="mini-pill" data-demo-user="pemantau" data-demo-pass="pemantau-demo">Pemantau</button>
+          </div>
+        </div>
+        <label class="pill-field" for="login-username">
+          <svg><use href="#i-user"/></svg>
+          <span class="sr-only">Nama pengguna</span>
+          <input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Nama pengguna" required>
+        </label>
+        <label class="pill-field" for="login-password">
+          <svg><use href="#i-lock"/></svg>
+          <span class="sr-only">Kata sandi</span>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Kata sandi" required>
+        </label>
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button id="login-submit" type="submit" class="btn btn-accent btn-block btn-lg">Masuk</button>
+        <p class="login-coldstart" id="login-coldstart" hidden>Jika server baru dibuka (Render gratis), tunggu ±1 menit untuk bangun lalu coba masuk lagi.</p>
+        <p class="login-foot">LPG Guard · Prototipe tugas Pemrograman Platform IoT</p>
+      </form>
+    </section>
+  </div>
+
+  <!-- ================= APLIKASI ================= -->
+  <div id="app-view" class="app-shell" hidden>
+    <aside class="rail" aria-label="Navigasi samping">
+      <div class="rail-logo" title="LPG Guard" aria-hidden="true"><svg><use href="#i-flame"/></svg></div>
+      <button type="button" class="rail-fab" data-fab aria-label="Kontrol cepat" title="Kontrol cepat"><svg><use href="#i-plus"/></svg></button>
+      <nav class="rail-nav" aria-label="Navigasi utama">
+        <button type="button" class="rail-item is-active" data-tab="monitor" aria-label="Monitor"><span class="rail-icon"><svg><use href="#i-home"/></svg></span><span>Monitor</span></button>
+        <button type="button" class="rail-item" data-tab="riwayat" aria-label="Riwayat"><span class="rail-icon"><svg><use href="#i-history"/></svg></span><span>Riwayat</span></button>
+        <button type="button" class="rail-item" data-tab="perangkat" aria-label="Perangkat"><span class="rail-icon"><svg><use href="#i-chip"/></svg></span><span>Perangkat</span></button>
+        <button type="button" class="rail-item" data-tab="info" aria-label="Info"><span class="rail-icon"><svg><use href="#i-user"/></svg></span><span>Info</span></button>
+      </nav>
+      <button type="button" class="rail-avatar" id="rail-avatar" title="Akun" aria-label="Akun dan info" data-tab="info">O</button>
+    </aside>
+
+    <div class="main">
+      <div class="page-wrap">
+
+        <!-- ============ MONITOR ============ -->
+        <section class="page" data-page="monitor">
+          <header class="hero" id="hero" data-state="never">
+            <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="hero-top">
+              <span class="avatar" aria-hidden="true"><svg><use href="#i-flame"/></svg></span>
+              <div class="hero-tools">
+                <span id="conn-pill" class="status-pill"><span class="dot"></span><span id="conn-text">Menghubungkan…</span></span>
+                <button type="button" class="round-btn" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema"><svg><use href="#i-moon"/></svg></button>
+                <button type="button" class="round-btn" data-sound-toggle aria-label="Suara peringatan di perangkat ini" aria-pressed="false" title="Suara peringatan di browser"><svg><use href="#i-bell"/></svg></button>
+              </div>
+            </div>
+            <div class="hero-body">
+              <p class="hero-kicker"><span id="hero-eyebrow">Status saat ini</span><span class="dot-sep">·</span><span id="hero-location">Rumah Idaman</span><span class="dot-sep">·</span><span id="hero-updated">menunggu data</span></p>
+              <h1 class="hero-title" id="hero-title">MENUNGGU</h1>
+              <p class="hero-sub" id="hero-desc">Menghubungkan ke panel…</p>
+              <div class="hero-pill" id="hero-pill">
+                <span class="hero-pill-ico" id="hero-pill-ico"><svg><use href="#i-clock"/></svg></span>
+                <span id="hero-pill-text">Menunggu data perangkat</span>
+              </div>
+              <div class="hero-actions">
+                <button type="button" id="hero-action-btn" class="btn btn-accent btn-lg" hidden></button>
+              </div>
+            </div>
+          </header>
+
+          <div class="page-pad">
+            <div id="notice" class="notice" hidden>
+              <div class="notice-body">
+                <strong id="notice-title"></strong>
+                <p id="notice-detail"></p>
+                <button type="button" class="notice-link" id="notice-action" hidden></button>
+              </div>
+            </div>
+
+            <div id="onboard" class="card onboard-card" hidden>
+              <div class="card-head">
+                <div>
+                  <span class="eyebrow"><svg><use href="#i-wifi"/></svg> Koneksi pertama</span>
+                  <h2 class="card-title">Hubungkan ESP32 tanpa laptop</h2>
+                </div>
+                <span class="tag tag-sky">3 langkah</span>
+              </div>
+              <div class="step-grid">
+                <div class="step-item">
+                  <span class="step-num">1</span>
+                  <div><strong>Nyalakan ESP32</strong><small>Colok adaptor daya. ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span>.</small></div>
+                </div>
+                <div class="step-item">
+                  <span class="step-num">2</span>
+                  <div><strong>Sambungkan HP</strong><small>Pilih Wi-Fi <span class="code-inline">LPG-Guard-Setup</span>, lalu buka <span class="code-inline">192.168.4.1</span>.</small></div>
+                </div>
+                <div class="step-item">
+                  <span class="step-num">3</span>
+                  <div><strong>Pilih Wi-Fi rumah</strong><small>Masukkan sandi Wi-Fi dan <span class="code-inline">KUNCI_ALAT</span> dari Render, lalu simpan. ESP32 restart dan online otomatis.</small></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="home-grid">
+              <div class="col-main">
+                <article class="card summary-card">
+                  <div class="card-head">
+                    <div>
+                      <h2 class="card-title-lg" id="summary-title">Kondisi sekarang</h2>
+                      <p class="card-meta"><svg><use href="#i-clock"/></svg><span id="summary-sub">Menunggu data perangkat</span></p>
+                    </div>
+                  </div>
+                  <div class="mini-tiles">
+                    <div class="mini-tile" id="tile-buzzer" data-tone="neutral">
+                      <span class="val" id="tile-buzzer-val">—</span>
+                      <span class="lbl">Buzzer</span>
+                      <span class="sub" id="tile-buzzer-sub">Menunggu data</span>
+                    </div>
+                    <div class="mini-tile" id="tile-valve" data-tone="neutral">
+                      <span class="val" id="tile-valve-val">—</span>
+                      <span class="lbl">Katup gas</span>
+                      <span class="sub" id="tile-valve-sub">Menunggu data</span>
+                    </div>
+                    <div class="mini-tile" id="tile-gas" data-tone="neutral">
+                      <span class="val" id="tile-gas-val">—</span>
+                      <span class="lbl">Gas · Δ ADC</span>
+                      <span class="sub" id="tile-gas-sub">Belum ada data</span>
+                    </div>
+                    <div class="mini-tile" id="tile-api" data-tone="neutral">
+                      <span class="val" id="tile-api-val">—</span>
+                      <span class="lbl">Api · ADC</span>
+                      <span class="sub" id="tile-api-sub">Belum ada data</span>
+                    </div>
+                  </div>
+                  <div class="summary-foot">
+                    <span class="mono" id="summary-foot-left">Belum ada kejadian hari ini</span>
+                    <button type="button" id="summary-cta" class="btn btn-accent btn-sm">Tes buzzer</button>
+                  </div>
+                </article>
+
+                <div class="sensor-grid">
+                  <article class="card sensor-card" id="gas-card">
+                    <div class="card-head">
+                      <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-gas"/></svg></span> Gas · MQ-2</span>
+                      <span class="tag" id="gas-badge">—</span>
+                    </div>
+                    <div class="sensor-main">
+                      <span class="sensor-value" id="gas-value">—</span>
+                      <span class="sensor-unit" id="gas-unit">ADC di atas baseline</span>
+                    </div>
+                    <div class="meter">
+                      <div class="meter-track">
+                        <div class="meter-fill" id="gas-fill"></div>
+                        <div class="meter-mark" id="gas-mark"></div>
+                      </div>
+                      <div class="meter-scale"><span>0</span><span id="gas-threshold-label">Ambang</span><span id="gas-max-label">—</span></div>
+                    </div>
+                    <p class="sensor-foot" id="gas-foot">Menunggu data perangkat.</p>
+                  </article>
+
+                  <article class="card sensor-card" id="api-card">
+                    <div class="card-head">
+                      <span class="eyebrow"><span class="eyebrow-ico tone-coral"><svg><use href="#i-flame"/></svg></span> Api · KY-026</span>
+                      <span class="tag" id="api-badge">—</span>
+                    </div>
+                    <div class="sensor-main">
+                      <span class="sensor-value" id="api-value">—</span>
+                      <span class="sensor-unit" id="api-unit">ADC</span>
+                    </div>
+                    <div class="meter">
+                      <div class="meter-track">
+                        <div class="meter-fill" id="api-fill"></div>
+                        <div class="meter-mark" id="api-mark"></div>
+                      </div>
+                      <div class="meter-scale"><span>0</span><span id="api-threshold-label">Batas</span><span>4095</span></div>
+                    </div>
+                    <p class="sensor-foot" id="api-foot">Menunggu data perangkat.</p>
+                  </article>
+                </div>
+
+                <article class="card chart-card" id="chart-card">
+                  <div class="card-head chart-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-sky"><svg><use href="#i-activity"/></svg></span> Grafik sinyal</span>
+                      <h2 class="card-title">Riwayat pembacaan sensor</h2>
+                    </div>
+                    <div class="chart-controls">
+                      <div class="seg-group" id="chart-metric" role="tablist" aria-label="Pilih sensor">
+                        <button type="button" class="seg is-active" data-metric="gas" role="tab" aria-selected="true">Gas</button>
+                        <button type="button" class="seg" data-metric="api" role="tab" aria-selected="false">Api</button>
+                      </div>
+                      <div class="seg-group" id="chart-range" role="tablist" aria-label="Rentang waktu">
+                        <button type="button" class="seg" data-range="1m" role="tab" aria-selected="false">1 mnt</button>
+                        <button type="button" class="seg is-active" data-range="5m" role="tab" aria-selected="true">5 mnt</button>
+                        <button type="button" class="seg" data-range="15m" role="tab" aria-selected="false">15 mnt</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="chart-wrap" id="chart-wrap">
+                    <svg id="chart-svg" role="img" aria-label="Grafik pembacaan sensor"></svg>
+                    <div id="chart-tooltip" class="chart-tooltip" hidden></div>
+                    <div id="chart-empty" class="chart-empty" hidden></div>
+                  </div>
+                  <div class="stat-tiles chart-stats">
+                    <div class="stat-tile"><span class="stat-label">Sekarang</span><span class="stat-val" id="chart-stat-now">—</span><span class="stat-unit">ADC</span></div>
+                    <div class="stat-tile"><span class="stat-label">Rata-rata</span><span class="stat-val" id="chart-stat-avg">—</span><span class="stat-unit">ADC</span></div>
+                    <div class="stat-tile"><span class="stat-label">Tertinggi</span><span class="stat-val" id="chart-stat-max">—</span><span class="stat-unit">ADC</span></div>
+                    <div class="stat-tile"><span class="stat-label">Terendah</span><span class="stat-val" id="chart-stat-min">—</span><span class="stat-unit">ADC</span></div>
+                  </div>
+                  <div class="chart-legend">
+                    <span><i class="legend-line legend-live"></i>Pembacaan</span>
+                    <span><i class="legend-line legend-threshold"></i>Ambang bahaya</span>
+                    <span id="chart-summary" class="chart-summary"></span>
+                  </div>
+                </article>
+              </div>
+
+              <aside class="col-side">
+                <div class="section-head">
+                  <h2 class="section-title">Kontrol cepat</h2>
+                  <button type="button" class="pill-white" data-tab="perangkat">Perangkat</button>
+                </div>
+
+                <article class="card valve-card" id="valve-card">
+                  <div class="valve-tile" id="valve-tile" data-tone="open">
+                    <div class="valve-tile-text">
+                      <span class="valve-tile-label">Katup gas</span>
+                      <strong class="valve-tile-state" id="valve-title">—</strong>
+                      <span class="valve-tile-desc" id="valve-desc">Menunggu data perangkat.</span>
+                    </div>
+                    <svg class="valve-watermark" aria-hidden="true"><use href="#i-valve"/></svg>
+                  </div>
+                  <div class="valve-head">
+                    <span class="eyebrow"><svg><use href="#i-valve"/></svg> Relay katup</span>
+                    <span class="tag" id="valve-badge">—</span>
+                  </div>
+                  <button type="button" id="valve-btn" class="btn btn-ghost btn-block" disabled>Tutup katup</button>
+                  <p class="control-note" id="valve-note">Menutup otomatis saat gas atau api terdeteksi.</p>
+                </article>
+
+                <article class="card demo-card" id="demo-card" hidden>
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-amber"><svg><use href="#i-zap"/></svg></span> Mode demo</span>
+                      <h2 class="card-title">Coba skenario</h2>
+                    </div>
+                    <span class="tag tag-amber">Simulasi</span>
+                  </div>
+                  <p class="card-text">Suntikkan pemicu untuk mencoba alur alarm, matikan buzzer, dan pemulihan otomatis.</p>
+                  <div class="switch-row">
+                    <div><strong>Gas bocor</strong><small id="demo-gas-text">Mati</small></div>
+                    <button type="button" class="switch" id="demo-gas" aria-pressed="false" aria-label="Skenario gas bocor"></button>
+                  </div>
+                  <div class="switch-row">
+                    <div><strong>Ada api</strong><small id="demo-api-text">Mati</small></div>
+                    <button type="button" class="switch" id="demo-api" aria-pressed="false" aria-label="Skenario ada api"></button>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-block" id="demo-reset">Kembalikan normal</button>
+                </article>
+
+                <article class="card events-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-sky"><svg><use href="#i-history"/></svg></span> Aktivitas</span>
+                      <h2 class="card-title">Kejadian terbaru</h2>
+                    </div>
+                    <button type="button" class="link-accent" id="see-all-events">Semua <svg><use href="#i-chevron-right"/></svg></button>
+                  </div>
+                  <ul class="event-list" id="recent-events"></ul>
+                </article>
+              </aside>
+            </div>
+
+            <section class="shortcuts-section">
+              <div class="section-head">
+                <h2 class="section-title">Pintasan</h2>
+              </div>
+              <div class="shortcut-row" id="shortcut-row">
+                <button type="button" class="shortcut" data-shortcut="mute" id="shortcut-mute"><span class="shortcut-ico tone-mint"><svg><use href="#i-bell-off"/></svg></span><span id="shortcut-mute-label">Matikan Buzzer</span></button>
+                <button type="button" class="shortcut" data-shortcut="valve" id="shortcut-valve"><span class="shortcut-ico tone-amber"><svg><use href="#i-valve"/></svg></span><span id="shortcut-valve-label">Tutup Katup</span></button>
+                <button type="button" class="shortcut" data-shortcut="test" id="shortcut-test"><span class="shortcut-ico tone-sky"><svg><use href="#i-bell"/></svg></span><span>Tes Buzzer</span></button>
+                <button type="button" class="shortcut" data-shortcut="chart"><span class="shortcut-ico tone-blue"><svg><use href="#i-activity"/></svg></span><span>Grafik</span></button>
+                <button type="button" class="shortcut" data-shortcut="history"><span class="shortcut-ico tone-sky"><svg><use href="#i-history"/></svg></span><span>Riwayat</span></button>
+                <button type="button" class="shortcut" data-shortcut="device"><span class="shortcut-ico tone-mint"><svg><use href="#i-chip"/></svg></span><span>Perangkat</span></button>
+                <button type="button" class="shortcut" data-shortcut="wifi" id="shortcut-wifi"><span class="shortcut-ico tone-amber"><svg><use href="#i-wifi"/></svg></span><span>Atur Wi-Fi</span></button>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ============ RIWAYAT ============ -->
+        <section class="page" data-page="riwayat" hidden>
+          <header class="subhero">
+            <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="hero-top">
+              <span class="avatar" aria-hidden="true"><svg><use href="#i-history"/></svg></span>
+              <div class="hero-tools">
+                <button type="button" class="round-btn" data-theme-toggle aria-label="Ganti tema"><svg><use href="#i-moon"/></svg></button>
+                <button type="button" class="round-btn" data-sound-toggle aria-label="Suara peringatan" aria-pressed="false"><svg><use href="#i-bell"/></svg></button>
+              </div>
+            </div>
+            <div class="subhero-body">
+              <p class="hero-kicker">Catatan aktivitas</p>
+              <h1 class="subhero-title">RIWAYAT</h1>
+              <p class="hero-sub">Semua kejadian dan insiden tercatat otomatis di sini.</p>
+            </div>
+          </header>
+          <div class="page-pad">
+            <div class="chip-row" id="history-tabs" role="tablist" aria-label="Jenis riwayat">
+              <button type="button" class="filter-chip is-active" data-history-view="events" role="tab" aria-selected="true">Kejadian <span class="count" id="count-events">0</span></button>
+              <button type="button" class="filter-chip" data-history-view="incidents" role="tab" aria-selected="false">Insiden <span class="count" id="count-incidents">0</span></button>
+            </div>
+
+            <div id="events-view">
+              <div class="tool-row">
+                <label class="search-pill">
+                  <svg><use href="#i-search"/></svg>
+                  <span class="sr-only">Cari kejadian</span>
+                  <input id="history-search" type="search" placeholder="Cari kejadian, detail, atau waktu..." autocomplete="off">
+                </label>
+                <button type="button" class="round-white" id="export-events-btn" aria-label="Unduh riwayat kejadian CSV" title="Unduh CSV"><svg><use href="#i-download"/></svg></button>
+              </div>
+              <div class="tool-row selects-row">
+                <select id="history-time" class="select-white" aria-label="Filter waktu">
+                  <option value="all">Semua waktu</option>
+                  <option value="today">Hari ini</option>
+                  <option value="7d">7 hari terakhir</option>
+                </select>
+                <div class="chip-row chip-row-tight" id="history-filters" role="tablist" aria-label="Saring jenis kejadian">
+                  <button type="button" class="filter-chip filter-chip-sm is-active" data-filter="all">Semua</button>
+                  <button type="button" class="filter-chip filter-chip-sm" data-filter="alarm">Bahaya</button>
+                  <button type="button" class="filter-chip filter-chip-sm" data-filter="control">Kontrol</button>
+                  <button type="button" class="filter-chip filter-chip-sm" data-filter="device">Perangkat</button>
+                </div>
+              </div>
+              <div class="list-stack" id="history-list"></div>
+            </div>
+
+            <div id="incidents-view" hidden>
+              <div class="tool-row selects-row">
+                <select id="incident-time" class="select-white" aria-label="Filter waktu insiden">
+                  <option value="all">Semua waktu</option>
+                  <option value="today">Hari ini</option>
+                  <option value="7d">7 hari terakhir</option>
+                </select>
+                <button type="button" class="round-white" id="export-incidents-btn" aria-label="Unduh insiden CSV" title="Unduh CSV"><svg><use href="#i-download"/></svg></button>
+              </div>
+              <div class="list-stack" id="incident-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ PERANGKAT ============ -->
+        <section class="page" data-page="perangkat" hidden>
+          <header class="subhero">
+            <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="hero-top">
+              <span class="avatar" aria-hidden="true"><svg><use href="#i-chip"/></svg></span>
+              <div class="hero-tools">
+                <button type="button" class="round-btn" data-theme-toggle aria-label="Ganti tema"><svg><use href="#i-moon"/></svg></button>
+                <button type="button" class="round-btn" data-sound-toggle aria-label="Suara peringatan" aria-pressed="false"><svg><use href="#i-bell"/></svg></button>
+              </div>
+            </div>
+            <div class="subhero-body">
+              <p class="hero-kicker">Status &amp; pengaturan</p>
+              <h1 class="subhero-title">PERANGKAT</h1>
+              <p class="hero-sub">Info ESP32, sensor, Wi-Fi, dan kontrol pengujian.</p>
+            </div>
+          </header>
+          <div class="page-pad">
+            <article class="card wifi-card" id="wifi-card">
+              <div class="card-head">
+                <div>
+                  <span class="eyebrow"><span class="eyebrow-ico tone-sky"><svg><use href="#i-wifi"/></svg></span> Wi-Fi tanpa laptop</span>
+                  <h2 class="card-title">Atur atau ganti jaringan ESP32 dari HP</h2>
+                </div>
+                <span class="tag tag-sky" id="wifi-ssid-tag">Belum terhubung</span>
+              </div>
+              <div class="step-grid">
+                <div class="step-item">
+                  <span class="step-num">1</span>
+                  <div><strong>Sambungkan HP ke hotspot</strong><small>Nama Wi-Fi: <span class="code-inline">LPG-Guard-Setup</span> (tanpa sandi).</small></div>
+                </div>
+                <div class="step-item">
+                  <span class="step-num">2</span>
+                  <div><strong>Buka halaman pengaturan</strong><small>Di browser HP buka <span class="code-inline">http://192.168.4.1</span>.</small></div>
+                </div>
+                <div class="step-item">
+                  <span class="step-num">3</span>
+                  <div><strong>Pilih Wi-Fi &amp; simpan</strong><small>Masukkan sandi Wi-Fi dan <span class="code-inline">KUNCI_ALAT</span> dari Render. ESP32 restart otomatis lalu online.</small></div>
+                </div>
+              </div>
+              <div class="wifi-actions">
+                <button type="button" class="btn btn-accent" id="wifi-setup-btn" disabled><svg><use href="#i-wifi"/></svg><span>Ganti Wi-Fi ESP32</span></button>
+                <p class="control-note" id="wifi-note">Hotspot hanya aktif saat mode pengaturan.</p>
+              </div>
+            </article>
+
+            <div class="device-grid">
+              <article class="card info-card">
+                <div class="card-head">
+                  <div>
+                    <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-chip"/></svg></span> ESP32</span>
+                    <h2 class="card-title">Informasi perangkat</h2>
+                  </div>
+                  <span class="tag" id="device-badge">—</span>
+                </div>
+                <dl class="info-list">
+                  <div class="info-row"><dt>ID perangkat</dt><dd id="info-id">—</dd></div>
+                  <div class="info-row"><dt>Lokasi</dt><dd id="info-location">—</dd></div>
+                  <div class="info-row"><dt>Firmware</dt><dd id="info-fw">—</dd></div>
+                  <div class="info-row"><dt>Uptime</dt><dd id="info-uptime">—</dd></div>
+                  <div class="info-row"><dt>Alamat IP</dt><dd id="info-ip">—</dd></div>
+                  <div class="info-row"><dt>Jaringan Wi-Fi</dt><dd id="info-ssid">—</dd></div>
+                  <div class="info-row"><dt>Sinyal Wi-Fi</dt><dd id="info-rssi">—</dd></div>
+                  <div class="info-row"><dt>Data terakhir</dt><dd id="info-last">—</dd></div>
+                  <div class="info-row"><dt>Sumber data</dt><dd id="info-source">—</dd></div>
+                </dl>
+              </article>
+
+              <div class="device-col">
+                <article class="card info-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-gas"/></svg></span> Sensor</span>
+                      <h2 class="card-title">Ambang &amp; kalibrasi</h2>
+                    </div>
+                  </div>
+                  <dl class="info-list">
+                    <div class="info-row"><dt>Sensor gas</dt><dd id="info-gas-enabled">—</dd></div>
+                    <div class="info-row"><dt>Baseline gas</dt><dd id="info-gas-base">—</dd></div>
+                    <div class="info-row"><dt>Ambang gas</dt><dd id="info-gas-margin">—</dd></div>
+                    <div class="info-row"><dt>Histeresis gas</dt><dd id="info-gas-hyst">—</dd></div>
+                    <div class="info-row"><dt>Sensor api</dt><dd id="info-flame-enabled">—</dd></div>
+                    <div class="info-row"><dt>Batas api</dt><dd id="info-flame-threshold">—</dd></div>
+                  </dl>
+                </article>
+
+                <article class="card info-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-amber"><svg><use href="#i-bell"/></svg></span> Kontrol pengujian</span>
+                      <h2 class="card-title">Uji buzzer &amp; kalibrasi</h2>
+                    </div>
+                  </div>
+                  <div class="test-actions">
+                    <button type="button" id="test-buzzer-btn" class="btn btn-ghost btn-sm" disabled><svg><use href="#i-bell"/></svg><span>Tes buzzer</span></button>
+                    <button type="button" id="calibrate-btn" class="btn btn-ghost btn-sm" disabled><svg><use href="#i-refresh"/></svg><span>Kalibrasi ulang gas</span></button>
+                  </div>
+                  <p class="control-note" id="test-note"></p>
+                  <div class="last-cmd" id="last-command-info">Belum ada perintah.</div>
+                </article>
+              </div>
+            </div>
+
+            <article class="card diagnostics-card">
+              <div class="card-head">
+                <div>
+                  <span class="eyebrow"><span class="eyebrow-ico tone-blue"><svg><use href="#i-activity"/></svg></span> Diagnostik</span>
+                  <h2 class="card-title">Kualitas data &amp; koneksi</h2>
+                </div>
+                <span class="tag" id="diag-badge">—</span>
+              </div>
+              <div class="stat-tiles stat-tiles-4">
+                <div class="stat-tile"><span class="stat-label">Umur data</span><span class="stat-val stat-val-sm" id="diag-age">—</span><span class="stat-unit">terakhir masuk</span></div>
+                <div class="stat-tile"><span class="stat-label">Interval data</span><span class="stat-val" id="diag-interval">—</span><span class="stat-unit">detik / kirim</span></div>
+                <div class="stat-tile"><span class="stat-label">Rentang gas</span><span class="stat-val" id="diag-range">—</span><span class="stat-unit">20 data terakhir</span></div>
+                <div class="stat-tile"><span class="stat-label">Sinyal Wi-Fi</span><span class="stat-val stat-val-sm" id="diag-rssi">—</span><span class="stat-unit" id="diag-rssi-label">belum ada data</span></div>
+              </div>
+            </article>
+
+            <article class="card guide-card">
+              <div class="card-head">
+                <div>
+                  <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-shield"/></svg></span> Panduan</span>
+                  <h2 class="card-title">Cara kerja singkat</h2>
+                </div>
+              </div>
+              <ol class="guide-list">
+                <li><span class="guide-num">1</span><div><strong>Bahaya.</strong> Gas atau api melewati ambang: status merah, buzzer berbunyi <em>tititititi</em>, dan katup gas menutup otomatis.</div></li>
+                <li><span class="guide-num">2</span><div><strong>Matikan Buzzer.</strong> Suara langsung berhenti, tetapi status tetap merah sampai gas atau api benar-benar hilang.</div></li>
+                <li><span class="guide-num">3</span><div><strong>Pulih otomatis.</strong> Begitu aman, status hijau lagi, buzzer siap untuk kejadian berikutnya, dan katup membuka otomatis. Tidak ada reset yang mengunci.</div></li>
+                <li><span class="guide-num">4</span><div><strong>Perangkat terputus.</strong> Data terakhir ditandai dan tombol kontrol dinonaktifkan sampai ESP32 terhubung kembali. Alarm lokal di ESP32 tetap bekerja.</div></li>
+              </ol>
+            </article>
+          </div>
+        </section>
+
+        <!-- ============ INFO ============ -->
+        <section class="page" data-page="info" hidden>
+          <header class="subhero">
+            <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="hero-top">
+              <span class="avatar" aria-hidden="true"><svg><use href="#i-user"/></svg></span>
+              <div class="hero-tools">
+                <button type="button" class="round-btn" data-theme-toggle aria-label="Ganti tema"><svg><use href="#i-moon"/></svg></button>
+                <button type="button" class="round-btn" data-sound-toggle aria-label="Suara peringatan" aria-pressed="false"><svg><use href="#i-bell"/></svg></button>
+              </div>
+            </div>
+            <div class="subhero-body">
+              <p class="hero-kicker">Pengaturan &amp; panduan</p>
+              <h1 class="subhero-title">INFO</h1>
+              <p class="hero-sub">Tampilan, suara, akun, ekspor data, dan panduan alat.</p>
+            </div>
+          </header>
+          <div class="page-pad">
+            <div class="info-grid">
+              <div class="info-col">
+                <article class="card profile-card">
+                  <div class="profile-top">
+                    <span class="profile-avatar" id="profile-avatar">O</span>
+                    <div class="profile-text">
+                      <strong id="profile-name">—</strong>
+                      <span class="profile-role" id="profile-role">—</span>
+                      <small id="profile-device">Perangkat: —</small>
+                    </div>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-block" id="logout-btn-info"><svg><use href="#i-logout"/></svg><span>Keluar dari panel</span></button>
+                </article>
+
+                <article class="card appearance-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-blue"><svg><use href="#i-sun"/></svg></span> Tampilan</span>
+                      <h2 class="card-title">Tema panel</h2>
+                    </div>
+                  </div>
+                  <p class="card-text">Berlaku di perangkat ini saja.</p>
+                  <div class="theme-options">
+                    <button type="button" class="theme-option" data-set-theme="night"><span class="theme-option-ico tone-mint"><svg><use href="#i-moon"/></svg></span><span><strong>Gelap</strong><small>Nyaman di ruangan redup</small></span></button>
+                    <button type="button" class="theme-option" data-set-theme="day"><span class="theme-option-ico tone-amber"><svg><use href="#i-sun"/></svg></span><span><strong>Terang</strong><small>Cerah di siang hari</small></span></button>
+                  </div>
+                  <div class="switch-row switch-row-plain">
+                    <div><strong>Suara peringatan di perangkat ini</strong><small>Berbunyi tititititi di browser saat bahaya baru terdeteksi. Tidak memengaruhi buzzer fisik.</small></div>
+                    <button type="button" class="switch" id="sound-toggle-info" aria-pressed="false" aria-label="Suara peringatan di perangkat ini"></button>
+                  </div>
+                </article>
+
+                <article class="card export-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-sky"><svg><use href="#i-download"/></svg></span> Ekspor data</span>
+                      <h2 class="card-title">Unduh laporan CSV</h2>
+                    </div>
+                  </div>
+                  <p class="card-text">Data dapat dibuka di Excel atau Google Sheets untuk laporan praktikum.</p>
+                  <div class="export-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" id="export-events-info"><svg><use href="#i-download"/></svg><span>Kejadian</span></button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="export-incidents-info"><svg><use href="#i-download"/></svg><span>Insiden</span></button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="export-samples-info"><svg><use href="#i-download"/></svg><span>Sampel sensor</span></button>
+                  </div>
+                </article>
+              </div>
+
+              <div class="info-col">
+                <article class="card guide-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-shield"/></svg></span> Panduan</span>
+                      <h2 class="card-title">Perilaku alarm</h2>
+                    </div>
+                  </div>
+                  <ol class="guide-list">
+                    <li><span class="guide-num">1</span><div><strong>Ambang gas.</strong> Alarm aktif bila kenaikan ADC melebihi <span class="mono-inline" id="info-page-gas-margin">—</span> dari baseline. Alarm berhenti setelah pembacaan turun dan stabil.</div></li>
+                    <li><span class="guide-num">2</span><div><strong>Ambang api.</strong> <span class="mono-inline" id="info-page-flame">—</span>. Jika sensor api belum dipasang, set <span class="code-inline">PAKAI_SENSOR_API = false</span> di firmware.</div></li>
+                    <li><span class="guide-num">3</span><div><strong>Buzzer.</strong> Berbunyi cepat <em>tititititi</em> saat bahaya. Tombol Matikan Buzzer membisukan suara untuk kejadian itu; kejadian baru berbunyi lagi.</div></li>
+                    <li><span class="guide-num">4</span><div><strong>Katup.</strong> Relay menutup otomatis saat bahaya. Setelah aman, katup membuka otomatis kecuali sebelumnya ditutup manual.</div></li>
+                  </ol>
+                </article>
+
+                <article class="card wiring-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-amber"><svg><use href="#i-chip"/></svg></span> Wiring</span>
+                      <h2 class="card-title">Peta pin ESP32</h2>
+                    </div>
+                    <span class="tag">DOIT DevKit V1</span>
+                  </div>
+                  <div class="pin-grid">
+                    <div class="pin-row"><span>MQ-2 AO (via divider)</span><span class="code-inline">GPIO 34</span></div>
+                    <div class="pin-row"><span>KY-026 AO</span><span class="code-inline">GPIO 32</span></div>
+                    <div class="pin-row"><span>Buzzer I/O</span><span class="code-inline">GPIO 25</span></div>
+                    <div class="pin-row"><span>Relay IN (katup)</span><span class="code-inline">GPIO 27</span></div>
+                    <div class="pin-row"><span>LED bawaan</span><span class="code-inline">GPIO 2</span></div>
+                  </div>
+                </article>
+
+                <article class="card about-card">
+                  <div class="about-brand">
+                    <span class="brand-badge" aria-hidden="true"><svg><use href="#i-flame"/></svg></span>
+                    <div><strong>LPG Guard</strong><small>Prototipe tugas Pemrograman Platform IoT · v2.1</small></div>
+                  </div>
+                  <p class="card-text">Ini prototipe pembelajaran, bukan alat keselamatan bersertifikat. Posisi katup fisik tidak diukur (hanya perintah relay) dan sensor belum dikalibrasi ke satuan ppm.</p>
+                </article>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Mobile dock -->
+    <nav class="dock" aria-label="Navigasi bawah">
+      <button type="button" class="dock-item is-active" data-tab="monitor" aria-label="Monitor" title="Monitor"><svg><use href="#i-home"/></svg></button>
+      <button type="button" class="dock-item" data-tab="riwayat" aria-label="Riwayat" title="Riwayat"><svg><use href="#i-history"/></svg></button>
+      <button type="button" class="dock-fab" data-fab aria-label="Kontrol cepat" title="Kontrol cepat"><svg><use href="#i-plus"/></svg></button>
+      <button type="button" class="dock-item" data-tab="perangkat" aria-label="Perangkat" title="Perangkat"><svg><use href="#i-chip"/></svg></button>
+      <button type="button" class="dock-item" data-tab="info" aria-label="Info" title="Info"><svg><use href="#i-user"/></svg></button>
+    </nav>
+  </div>
+
+  <div id="sheet-backdrop" class="sheet-backdrop" hidden>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" id="sheet"></section>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+</body>
+</html>

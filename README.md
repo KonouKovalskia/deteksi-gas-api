@@ -1,117 +1,185 @@
 # LPG Guard
 
-Sistem deteksi dini gas dan api berbasis IoT. Tugas besar Pemrograman IoT, Kelompok 10.
+Sistem deteksi dini gas dan api berbasis ESP32 untuk tugas Pemrograman Platform IoT. Sensor gas MQ-2 dan sensor api KY-026 dibaca langsung oleh ESP32; saat bahaya, buzzer berbunyi cepat (*tititititi*), relay menutup katup gas, dan dashboard web menampilkan peringatan.
 
-ESP32 membaca sensor gas MQ-2 dan sensor api KY-026. Saat ada bahaya, alat membunyikan buzzer dan relay memerintahkan katup menutup, tanpa menunggu internet. Dashboard menampilkan data, riwayat, dan kontrol katup.
+- Dashboard online: **https://lpg-guard.onrender.com**
+- Repo: **https://github.com/KonouKovalskia/deteksi-gas-api**
+- Firmware: **Arduino IDE** — `firmware/deteksi_gas_web/deteksi_gas_web.ino` (board DOIT ESP32 DEVKIT V1, core *esp32 by Espressif Systems 4.0.0*, tanpa library tambahan)
 
-**Dashboard:** https://lpg-guard.onrender.com. Server gratis tidur saat sepi, jadi pembukaan pertama bisa butuh sekitar satu menit.
+## Alur kerja singkat
 
-| Akun | Kata sandi | Akses |
-|---|---|---|
-| `operator` | `LIVE_OPERATOR_PASSWORD` atau `PASSWORD_ADMIN` (lama) | Melihat dan mengontrol katup |
-| `pemantau` | `LIVE_VIEWER_PASSWORD` (jika dikonfigurasi) | Melihat saja |
+| Kondisi | Yang terjadi |
+| --- | --- |
+| Gas atau api terdeteksi | Status **BAHAYA** (merah), buzzer berbunyi *tititititi*, katup gas menutup otomatis, insiden & kejadian tercatat. |
+| Operator menekan **Matikan Buzzer** | Buzzer langsung berhenti. Status tetap **BAHAYA** sampai gas/api benar-benar hilang. Bisa dinyalakan lagi. |
+| Gas dan api sudah hilang | Alarm pulih **otomatis**: status **AMAN** (hijau), buzzer siap untuk kejadian berikutnya, katup membuka otomatis. **Tidak ada reset yang mengunci.** |
+| Perangkat terputus | Status **TERPUTUS**, data terakhir ditandai, tombol kontrol dinonaktifkan. Alarm lokal di ESP32 tetap jalan tanpa internet. |
+| Belum pernah diatur Wi-Fi | ESP32 membuka hotspot **`LPG-Guard-Setup`**. Atur Wi-Fi + `KUNCI_ALAT` dari HP lewat `http://192.168.4.1` — **tanpa laptop**. |
 
-Akun demo hanya untuk uji lokal. Kata sandi live diatur secara privat di Render dan tidak disimpan di repo.
-
-> Alat belum dites dengan perangkat keras asli. Ini prototipe tugas, bukan alat keselamatan. Jangan dipasang ke instalasi LPG. Dashboard menampilkan perintah relay, bukan posisi katup yang diukur.
-
-## Cara kerja
+## Struktur folder
 
 ```
-ESP32 --Wi-Fi (HTTPS)---------> Server (Render) --> Dashboard
-  \----USB--> Chrome laptop --/      |
-                                     +--> Cadangan (Neon)
+LPG GUARD/
+├─ backend/
+│  ├─ src/            server.js, store.js, simulator.js, errors.js
+│  └─ test/           server.test.js (tes otomatis)
+├─ dashboard/         dashboard web (HTML/CSS/JS + font lokal, tanpa build step)
+├─ firmware/
+│  └─ deteksi_gas_web/  deteksi_gas_web.ino, setup_page.h (halaman hotspot)
+├─ docs/              PANDUAN_ALAT.md, ARSITEKTUR.md
+├─ README.md
+├─ .env.example       contoh konfigurasi server lokal
+├─ Demo-LPG-Guard.cmd klik dua kali untuk demo lokal Windows
+├─ package.json       scripts: start, demo, test (tanpa dependensi npm)
+└─ server.js          pintu masuk server
 ```
 
-- **Wi-Fi:** ESP32 mengirim data langsung ke server tiap 2 detik.
-- **USB:** kalau tidak ada Wi-Fi di dekat alat, Chrome di laptop meneruskan data dan perintah katup.
-- **Katup:** bisa ditutup dari dashboard. Reset alarm membuka katup lagi dan ditolak selama gas atau api masih terdeteksi.
+## Cara menghubungkan ESP32 ke Wi-Fi (tanpa laptop)
 
-## Pasang ke ESP32
+Firmware v2.1 punya mode pengaturan mandiri. Hotspot **`LPG-Guard-Setup`** terbuka otomatis jika:
 
-Pilihan firmware **monitor meja** (`firmware/deteksi_gas_monitor`) tersedia untuk membaca ADC asli sebelum kalibrasi. Pada mode ini status sensor belum diketahui, kontrol remote ditolak, dan tidak ada alarm gas/api otomatis. Lihat [panduan monitor](docs/esp32-bench-monitor.md). Firmware [detektor prototipe](docs/esp32-bench-detector.md) menambahkan alarm gas/api, gangguan sensor, dan notifikasi tanpa mengaktifkan katup. Firmware `deteksi_gas_web` lama tetap didukung untuk kompatibilitas; gunakan detektor prototipe untuk uji meja.
+- Wi-Fi belum pernah diatur, atau
+- Wi-Fi tersimpan gagal tersambung (setelah ±25 detik saat menyala), atau
+- `KUNCI_ALAT` ditolak server 3 kali berturut-turut, atau
+- Wi-Fi putus lebih dari 60 detik, atau
+- operator menekan **Perangkat → Ganti Wi-Fi ESP32** di dashboard, atau
+- mengirim huruf `w` lewat Serial Monitor.
 
-Rangkaian, langkah upload, daftar tes, dan solusi masalah ada di [LANJUT.md](LANJUT.md). Ringkasnya:
+Langkah dari HP:
 
-1. Buka `firmware/deteksi_gas_web/deteksi_gas_web.ino` di Arduino IDE dengan paket **esp32 by Espressif Systems** 4.0.0. Tidak perlu library tambahan.
-2. Isi `KUNCI_ALAT`. Minta kuncinya lewat chat pribadi dan jangan commit berkas yang sudah berisi kunci.
-3. Isi `WIFI_SSID` dan `WIFI_PASSWORD`, atau kosongkan lalu atur dari dashboard.
-4. Pilih board **DOIT ESP32 DEVKIT V1**, lalu upload.
-5. Tunggu pemanasan sensor 60 detik di udara bersih.
+1. Nyalakan ESP32 lewat adaptor. Tunggu sampai hotspot **`LPG-Guard-Setup`** muncul di daftar Wi-Fi HP.
+2. Sambungkan HP ke hotspot tersebut (tanpa sandi). Jika muncul peringatan "tanpa internet", pilih tetap tersambung.
+3. Buka browser ke **`http://192.168.4.1`** (biasanya juga muncul otomatis sebagai halaman login jaringan).
+4. Tekan **Pindai Wi-Fi sekitar**, pilih Wi-Fi rumah (harus **2,4 GHz**), isi sandi Wi-Fi.
+5. Tempel **`KUNCI_ALAT`** dari dashboard Render (menu Environment) di kolom Kunci alat. Alamat server biarkan `https://lpg-guard.onrender.com`.
+6. Tekan **Simpan & sambungkan**. ESP32 restart sendiri, menyambung ke Wi-Fi, lalu muncul **Online** di dashboard.
 
-## Pakai kabel USB
+Pengaturan tersimpan di memori ESP32 (NVS), jadi setelah ini alat cukup memakai adaptor. Untuk pindah Wi-Fi kapan saja, ulangi lewat tombol **Ganti Wi-Fi ESP32** di halaman Perangkat atau biarkan hotspot terbuka otomatis saat ESP32 gagal tersambung.
 
-Buka dashboard di Chrome atau Edge di laptop, masuk sebagai `operator`, lalu buka **Perangkat → USB dan Wi-Fi**. Tutup Serial Monitor dulu.
+> Catatan keamanan: hotspot setup tidak memakai sandi dan hanya aktif saat pengaturan (maksimal 5 menit bila dipicu dari dashboard). Jangan mengganti Wi-Fi saat bahaya aktif.
 
-- **Data lewat USB:** pilih port dan sambungkan. Tab harus tetap terbuka dan laptop tetap butuh internet. Kalau ESP32 sedang berhasil mengirim lewat Wi-Fi, data USB tidak dipakai.
-- **Atur Wi-Fi:** nama dan sandi dikirim lewat kabel dan disimpan di ESP32, tanpa melewati server. Isinya menggantikan `WIFI_SSID` di `.ino`.
+## Coba dashboard lokal tanpa alat (mode demo)
 
-Membuka port bisa memulai ulang ESP32. Alarm yang aktif hilang dan katup terbuka lagi, jadi jangan menyambungkan USB saat ada bahaya.
+Butuh Node.js 22.13 atau lebih baru. Tidak perlu `npm install`.
 
-## Coba tanpa alat
+```powershell
+npm run demo
+```
 
-Butuh Node.js 22.13 atau lebih baru. Simpan `KUNCI_ALAT` (minimal 16 karakter, bebas untuk percobaan) di `.env.local`, lalu jalankan di dua terminal:
+Atau klik dua kali `Demo-LPG-Guard.cmd`, lalu buka **http://127.0.0.1:8787**.
 
-    npm install
-    npm start
+| Akun demo | Nama pengguna | Kata sandi | Akses |
+| --- | --- | --- | --- |
+| Operator | `operator` | `operator-demo` | Lihat + kontrol buzzer, katup, tes, skenario |
+| Pemantau | `pemantau` | `pemantau-demo` | Lihat saja |
 
-    npm run simulasi
+Di Monitor akan muncul kartu **Mode demo → Coba skenario**. Aktifkan **Gas bocor** → status BAHAYA & buzzer (simulasi) → tekan **Matikan Buzzer** → **Kembalikan normal** untuk melihat pemulihan otomatis. Mode demo hanya mendengarkan di komputer sendiri.
 
-Buka http://127.0.0.1:8787. Simulasi ini berpura-pura menjadi ESP32. Server di laptop tidak menyentuh Neon, tetapi data simulasi tetap bukan hasil pengujian.
+## Fitur dashboard
 
-`npm run demo` menjalankan demo dengan skenario uji buatan Fijar. `npm test` menjalankan tes server.
+- **Desain** mengikuti bahasa visual referensi: font *Plus Jakarta Sans*, *Barlow Condensed*, *DM Mono*; tema gelap `#141719/#202427` dengan aksen mint `#8deab4`, biru `#0065ff`, amber `#ffcb52`, coral `#ff8f87`; kartu radius 28px; hero gradient mint→biru dengan blob bergerak; sidebar desktop dan dock melayang mobile; ikon & tombol bulat. Tersedia **tema terang** di Info atau tombol matahari/bulan.
+- **Monitor** — hero status besar (AMAN / BAHAYA / PEMANASAN / TERPUTUS), banner peringatan kontekstual, kartu ringkasan 4 tile (buzzer, katup, gas, api), kartu sensor dengan meter, grafik 1/5/15 menit (gas & api, tooltip, statistik sekarang/rata-rata/tertinggi/terendah), kartu katup gas, kontrol cepat (FAB tengah), kejadian terbaru, dan pintasan.
+- **Riwayat** — dua tampilan: **Kejadian** (cari, filter jenis & waktu) dan **Insiden** (kartu per episode bahaya dengan durasi, pemicu, puncak ADC, mute, katup; ketuk untuk detail). Ekspor CSV.
+- **Perangkat** — panduan Wi-Fi tanpa laptop, tombol **Ganti Wi-Fi ESP32**, info ESP32 (firmware, uptime, IP, SSID, RSSI), ambang sensor, tombol **Tes buzzer** & **Kalibrasi ulang gas**, perintah terakhir, dan diagnostik (umur data, interval kirim, rentang gas, sinyal Wi-Fi).
+- **Info** — profil & keluar, pilihan tema Gelap/Terang, suara peringatan browser (*tititititi*, tidak memengaruhi buzzer fisik), ekspor CSV kejadian/insiden/sampel, panduan perilaku alarm, dan peta pin.
+- **Kontrol cepat (FAB)** — di mode bahaya, tombol tengah dock/sidebar langsung menjadi **Matikan Buzzer** (merah berdenyut). Saat aman, membuka bottom sheet berisi Matikan/Nyalakan buzzer, buka/tutup katup, tes buzzer, kalibrasi gas, dan atur Wi-Fi.
+- **Peran** — `pemantau` hanya melihat; semua kontrol dinonaktifkan dan ditolak server.
 
-Jalankan `npm run simulasi` hanya terhadap server lokal terpisah dari alat asli. Jangan mengirim data simulasi ke dashboard live yang sedang menerima telemetri perangkat asli.
+## Firmware ESP32
 
-## Server
+File: `firmware/deteksi_gas_web/deteksi_gas_web.ino` (+ `setup_page.h`)  
+Board: **DOIT ESP32 DEVKIT V1** — FQBN `esp32:esp32:esp32doit-devkit-v1`  
+Core: **esp32 by Espressif Systems 4.0.0** — tidak perlu library tambahan.
 
-Render menjalankan `npm install` lalu `npm start` setiap ada commit di `main`. Health check tersedia di `/healthz`.
+### Perilaku
 
-| Variabel | Wajib | Isi |
-|---|---|---|
-| `DATABASE_URL` | Ya | Alamat Neon |
-| `KUNCI_ALAT` | Ya | Minimal 16 karakter, sama dengan di `.ino` |
-| `LIVE_OPERATOR_PASSWORD` | Ya, atau `PASSWORD_ADMIN` | Sandi akun `operator`, minimal 12 karakter; diprioritaskan bila keduanya terisi |
-| `PASSWORD_ADMIN` | Alternatif lama | Dipakai untuk akun `operator` jika `LIVE_OPERATOR_PASSWORD` kosong |
-| `LIVE_VIEWER_PASSWORD` | Tidak | Sandi akun `pemantau`, minimal 12 karakter; berbeda dari operator |
+- **Buzzer:** pola cepat *tititititi* — gas: 2200 Hz nyala 80 ms / jeda 80 ms; api: 3200 Hz nyala 55 ms / jeda 55 ms; tes buzzer: pola gas 1,5 detik.
+- **Pemanasan:** sensor gas 60 detik di udara bersih. Baseline disimpan di NVS; kalibrasi ulang lewat dashboard atau tombol serial `b` di udara bersih.
+- **Ambang gas:** alarm jika `ADC - baseline > GAS_MARGIN` (default 150) dengan histeresis 30 ADC; alarm berhenti setelah pembacaan turun dan stabil 3 detik.
+- **Ambang api:** alarm jika `ADC < FLAME_THRESHOLD` (default 1500), berhenti setelah 1 detik stabil. Sensor api dicopot → `PAKAI_SENSOR_API = false` (default).
+- **Kirim data:** tiap ±1 detik dan langsung saat ada perubahan penting (bahaya, mute, katup, ack perintah). Perintah dari dashboard dikonfirmasi ulang (ack) sehingga status tombol akurat.
+- **Lokal:** alarm, buzzer, relay, dan LED tetap bekerja walau Wi-Fi/server mati.
 
-Jangan gunakan sandi demo pada HTTPS. Nama akun tetap `operator`, bukan `admin`.
+### Konfigurasi di bagian atas `.ino`
 
-### Checklist deployment untuk pengelola Render
+| Konstanta | Default | Keterangan |
+| --- | --- | --- |
+| `WIFI_SSID`, `WIFI_PASSWORD` | kosong | Cadangan; nilai dari mode setup Wi-Fi (NVS) diprioritaskan. |
+| `SERVER_URL` | `https://lpg-guard.onrender.com` | Bisa diubah lewat halaman setup Wi-Fi; untuk uji lokal isi `http://IP-laptop:8787`. |
+| `KUNCI_ALAT` | placeholder | Cadangan; bisa diisi lewat halaman setup Wi-Fi (disimpan di NVS). Harus sama dengan server/Render. |
+| `ID_ALAT` | `esp32-01` | Samakan dengan `DEVICE_ID` server bila diubah. |
+| `PAKAI_SENSOR_GAS` | `true` | `false` bila sensor gas tidak dipakai. |
+| `PAKAI_SENSOR_API` | `false` | **Biarkan `false` selama sensor api dicopot.** Ubah ke `true` setelah sensor api terpasang, upload ulang. |
+| `GAS_MARGIN` / `FLAME_THRESHOLD` | `150` / `1500` | Ambang gas (ADC di atas baseline) dan api (ADC di bawah nilai). |
+| `RELAY_ACTIVE_LOW` | `true` | `false` bila modul relay aktif-tinggi. |
+| `BUZZER_PASSIVE` | `true` | `false` untuk buzzer aktif. |
 
-1. Pilih branch `main`, runtime Node.js >=22.13, build command `npm install`, start command `npm start`, dan health check path `/healthz`.
-2. Pastikan `MODE=live`, `ORIGIN=https://lpg-guard.onrender.com` (tanpa garis miring akhir), `KUNCI_ALAT` sama dengan konfigurasi privat ESP32, `DATABASE_URL` valid, serta salah satu dari `LIVE_OPERATOR_PASSWORD` atau `PASSWORD_ADMIN` terisi. Jika menggunakan `LIVE_VIEWER_PASSWORD`, beri nilai kuat yang berbeda. Jangan masukkan rahasia ke GitHub. `RENDER` dan `PORT` disediakan oleh Render.
-3. Untuk notifikasi, pilih minimal satu kanal dan konfigurasi secara privat: Telegram (`LIVE_TELEGRAM_TOKEN`, `LIVE_TELEGRAM_CHAT`), email (`LIVE_RESEND_API_KEY`, `LIVE_EMAIL_FROM`, `LIVE_EMAIL_TO`), atau Web Push (`LIVE_VAPID_SUBJECT`, `LIVE_VAPID_PUBLIC`, `LIVE_VAPID_PRIVATE`). Web Push juga memerlukan izin dan langganan browser pengguna. Tanpa konfigurasi kanal, banner dan riwayat tetap dapat tampil tetapi pesan eksternal tidak dikirim.
-4. Deploy dan pastikan `/healthz` mengembalikan `{"ok":true,"benchMonitor":1,"benchDetector":1}`. Ini membuktikan proses HTTP dan dukungan protokol monitor, bukan koneksi ESP32. Login dengan `operator`.
-5. Nyalakan perangkat meja yang sudah diberi konfigurasi Wi-Fi dan kunci alat. Buka dashboard, pastikan sumber ESP32, status terhubung, timestamp dan angka ADC diperbarui. Monitor-only hanya menunjukkan nilai ADC; setelah firmware alarm yang sesuai mengirim status deteksi, server otomatis memperbarui insiden, banner dan antrean notifikasi. Jangan gunakan api terbuka atau melepaskan gas untuk verifikasi software; tes otomatis mengirim frame virtual ke server lokal.
-6. Periksa status pengiriman notifikasi dan konfirmasi penerimaan aktual pada perangkat tujuan. Render gratis dapat tidur ketika idle, dan koneksi atau gateway yang putus dapat menghambat pengiriman. Prototipe tidak boleh diandalkan sebagai alat keselamatan LPG.
+### Pin
 
-### Verifikasi software
+| Komponen | Kaki | Sambung ke |
+| --- | --- | --- |
+| MQ-2 | VCC / GND | VIN (5 V) / GND |
+| MQ-2 | AO | Pembagi 10k seri + 20k ke GND, titik tengah ke **GPIO 34** |
+| KY-026 | VCC (+) / GND | 3V3 / GND |
+| KY-026 | AO | **GPIO 32** |
+| Buzzer pasif | VCC / GND / I/O | 3V3 / GND / **GPIO 25** |
+| Relay 1 channel | VCC / GND / IN | VIN (5 V) / GND / **GPIO 27** |
+| LED bawaan | — | **GPIO 2** |
 
-`npm test` mencakup autentikasi akun, API alat dengan kunci, monitor-only, insiden gas/api, deduplikasi, riwayat, SSE, kontrol dan notifikasi dengan gateway tiruan. Saat pengujian integrasi ini, 36 tes backend lulus di Windows/Node 22.20.0. Belum ada verifikasi fisik atau pengiriman ke penerima eksternal; lakukan pemeriksaan setelah deploy.
+- Keluaran AO MQ-2 bisa 5 V; ESP32 hanya tahan 3,3 V — wajib pembagi tegangan.
+- **Relay = katup gas.** Relay menyala = katup terbuka (`RELAY_ACTIVE_LOW = true`). Saat solenoid valve dipasang, hubungkan catu daya valve (sesuai tegangan valve, bisa lewat step-down) dan kontak relay di **COM–NO**. Posisi katup fisik tidak diukur; dashboard menampilkan perintah relay.
+- Jauhkan relay/kontak dari gas bocor dan jangan menyambungkan listrik PLN ke prototipe ini.
 
-Notifikasi browser, email, dan Telegram opsional. Variabelnya ada di `backend/.env.example`, caranya di [docs/lpg-guard-mqtt.md](docs/lpg-guard-mqtt.md#notifikasi).
+### Upload dari Arduino IDE
 
-Server menyimpan data di SQLite dan mencadangkannya ke Neon beberapa detik setelah ada kejadian, tiap 5 menit saat ada data baru, dan saat server berhenti. Grafik di cadangan hanya memuat 15 menit terakhir. Kalau server mati mendadak, kejadian beberapa detik terakhir bisa hilang. Jalankan hanya satu instans.
+1. Preferences → Additional boards manager URLs: `https://espressif.github.io/arduino-esp32/package_esp32_index.json`.
+2. Boards Manager → pasang **esp32 by Espressif Systems 4.0.0**.
+3. Buka `firmware/deteksi_gas_web/deteksi_gas_web.ino`, pilih board **DOIT ESP32 DEVKIT V1** dan port COM, lalu **Upload** (jika berhenti di `Connecting...`, tahan tombol **BOOT**).
+4. Setelah upload, atur Wi-Fi & `KUNCI_ALAT` lewat hotspot `LPG-Guard-Setup` seperti bagian di atas — tidak perlu compile ulang.
 
-## Mengubah dashboard
+### Serial Monitor (115200 baud)
 
-Dashboard dibuat dengan Flutter 3.50.3. Hasil build ikut disimpan di repo karena Render tidak menjalankan Flutter:
+| Tombol | Fungsi |
+| --- | --- |
+| `m` | Matikan / nyalakan lagi buzzer saat bahaya. |
+| `b` | Kalibrasi ulang baseline gas (saat aman & selesai pemanasan). |
+| `t` | Tes buzzer 1,5 detik. |
+| `w` | Buka mode atur Wi-Fi. |
+| `h` | Bantuan. |
 
-    cd dashboard
-    flutter pub get --enforce-lockfile
-    flutter analyze
-    flutter test
-    flutter build web --release --no-web-resources-cdn
+## Menjalankan lokal dengan ESP32 asli
 
-Commit juga perubahan di `dashboard/build/web`.
+1. Salin `.env.example` menjadi `backend/.env`, isi `KUNCI_ALAT` (min 16 karakter), `LIVE_OPERATOR_PASSWORD` (min 8 karakter), opsional `LIVE_VIEWER_PASSWORD`.
+2. Jalankan `npm start`. Terminal menampilkan alamat lokal dan alamat LAN, mis. `http://192.168.1.20:8787`.
+3. Di dashboard buka **Perangkat → Ganti Wi-Fi ESP32**, lalu di halaman hotspot isi alamat server `http://192.168.1.20:8787` dan `KUNCI_ALAT` yang sama. Untuk kembali ke Render, ulangi dan isi `https://lpg-guard.onrender.com`.
 
-## Isi repo
+## Deploy ke Render
 
-| Folder | Isi |
-|---|---|
-| `firmware/deteksi_gas_web` | Kode ESP32 yang dipakai |
-| `firmware/lpg_guard`, `infra` | Firmware dan broker MQTT buatan Fijar, opsional |
-| `backend` | Server, simulator, dan tes |
-| `dashboard` | Dashboard Flutter |
-| `docs` | Dokumentasi demo simulasi dan MQTT |
+Layanan Render yang ada (`lpg-guard.onrender.com`) cukup di-push dari branch `main`:
+
+- Runtime Node.js >= 22.13, Build `npm install` (tanpa dependensi), Start `npm start`, Health check `/healthz`.
+- Environment:
+  - `KUNCI_ALAT` (wajib, min 16 karakter, sama dengan yang dimasukkan di mode setup Wi-Fi)
+  - `LIVE_OPERATOR_PASSWORD` (wajib, min 8 karakter; fallback lama `PASSWORD_ADMIN` didukung)
+  - `LIVE_VIEWER_PASSWORD` (opsional)
+  - `ORIGIN=https://lpg-guard.onrender.com` (opsional)
+  - `LOCATION` (opsional, default `Rumah Idaman`), `DEVICE_ID` (opsional, default `esp32-01`)
+  - `DATABASE_URL`, `MODE`, `RENDER`, `PORT` dari konfigurasi lama boleh dibiarkan; server baru tidak membutuhkannya.
+- Data live disimpan di `backend/state/live.json` (di Render free bersifat sementara: riwayat hilang saat restart/redeploy, dashboard langsung jalan lagi). Sesi login disimpan di memori sehingga perlu login ulang setelah restart.
+
+## Tes
+
+```powershell
+npm test
+```
+
+16 tes backend mencakup login/role, keamanan kunci alat, validasi telemetri, sensor api nonaktif, alur bahaya → matikan buzzer → pulih otomatis, kontrol katup, perangkat offline, timeout perintah, pencatatan insiden (durasi, puncak, mute, reboot), perintah `wifi_setup`, SSE, penyimpanan setelah restart, dan mode demo.
+
+## Dokumen lain
+
+- [docs/PANDUAN_ALAT.md](docs/PANDUAN_ALAT.md) — wiring, upload Arduino IDE, mode Wi-Fi, troubleshooting.
+- [docs/ARSITEKTUR.md](docs/ARSITEKTUR.md) — alur data, protokol telemetri/perintah, API, struktur data.
+
+## Batas prototipe
+
+Ini prototipe tugas, bukan alat keselamatan bersertifikat. Posisi katup fisik tidak diukur (hanya perintah relay), sensor belum dikalibrasi ke satuan ppm, dan instalasi solenoid valve/listrik harus dilakukan dengan aman. Jangan mengandalkan alat ini untuk keselamatan nyawa.

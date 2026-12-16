@@ -1,0 +1,711 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/server.js';
+
+const ENV = {
+  KUNCI_ALAT: 'kunci-uji-rahasia-123456',
+  LIVE_OPERATOR_PASSWORD: 'operator-uji-123',
+  LIVE_VIEWER_PASSWORD: 'pemantau-uji-123',
+  LOCATION: 'Meja Uji',
+};
+
+function baseFrame(overrides = {}) {
+  const merged = {
+    fw: '2.0.0',
+    id: 'esp32-01',
+    gas: 905,
+    gasBaseline: 900,
+    gasDelta: 5,
+    gasMargin: 150,
+    gasEnabled: true,
+    api: 4095,
+    flameThreshold: 1500,
+    flameEnabled: false,
+    warmup: false,
+    warmupLeft: 0,
+    adaGas: false,
+    adaApi: false,
+    bahaya: false,
+    buzzerMuted: false,
+    buzzerNyala: false,
+    valveTutup: false,
+    valveManual: false,
+    uptime: 10,
+    rssi: -50,
+    ip: '192.168.1.10',
+    ssid: 'RumahNet',
+    cmdId: 0,
+    cmdOk: true,
+    ...overrides,
+  };
+  if (!('bahaya' in overrides)) merged.bahaya = merged.adaGas || merged.adaApi;
+  if (!('buzzerNyala' in overrides)) merged.buzzerNyala = merged.bahaya && !merged.buzzerMuted;
+  return merged;
+}
+
+function dangerFrame(overrides = {}) {
+  return baseFrame({
+    gas: 1500,
+    gasDelta: 600,
+    adaGas: true,
+    bahaya: true,
+    valveTutup: true,
+    buzzerNyala: true,
+    ...overrides,
+  });
+}
+
+async function startApp(options = {}) {
+  let clock = 1_700_000_000_000;
+  const now = () => clock;
+  const env = options.demo ? {} : { ...ENV, ...(options.env || {}) };
+  const app = createApp({
+    env,
+    demo: Boolean(options.demo),
+    dataDir: options.dataDir ?? null,
+    now,
+    autoTick: false,
+    autoSim: false,
+    onlineMs: options.onlineMs ?? 8000,
+    commandTtlMs: options.commandTtlMs ?? 8000,
+  });
+  const addr = await app.listen(0, '127.0.0.1');
+  const base = `http://127.0.0.1:${addr.port}`;
+  return {
+    app,
+    base,
+    advance(ms) {
+      clock += ms;
+    },
+  };
+}
+
+async function login(base, username, password) {
+  const res = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  assert.equal(res.status, 200, `login ${username} harus berhasil`);
+  return res.headers.get('set-cookie').split(';')[0];
+}
+
+async function postFrame(base, body, key = ENV.KUNCI_ALAT) {
+  return fetch(`${base}/api/alat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Kunci-Alat': key },
+    body: JSON.stringify(body),
+  });
+}
+
+async function getState(base, cookie) {
+  const res = await fetch(`${base}/api/state`, { headers: { cookie } });
+  assert.equal(res.status, 200);
+  return res.json();
+}
+
+async function command(base, cookie, cmd) {
+  return fetch(`${base}/api/command`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', cookie },
+    body: JSON.stringify({ cmd }),
+  });
+}
+
+test('healthz, halaman statis, dan autentikasi dasar', async () => {
+  const ctx = await startApp();
+  try {
+    const health = await fetch(`${ctx.base}/healthz`);
+    assert.equal(health.status, 200);
+    const healthBody = await health.json();
+    assert.equal(healthBody.ok, true);
+    assert.equal(healthBody.mode, 'live');
+
+    const page = await fetch(`${ctx.base}/`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /LPG Guard/);
+
+    const css = await fetch(`${ctx.base}/styles.css`);
+    assert.equal(css.status, 200);
+
+    const unauth = await fetch(`${ctx.base}/api/state`);
+    assert.equal(unauth.status, 401);
+
+    const wrong = await fetch(`${ctx.base}/api/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'operator', password: 'salah-sekali' }),
+    });
+    assert.equal(wrong.status, 401);
+
+    const operator = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const viewer = await login(ctx.base, 'pemantau', ENV.LIVE_VIEWER_PASSWORD);
+
+    const state = await getState(ctx.base, operator);
+    assert.equal(state.device.location, 'Meja Uji');
+    assert.equal(state.telemetry, null);
+    assert.equal(state.device.online, false);
+
+    const viewerState = await getState(ctx.base, viewer);
+    assert.equal(viewerState.device.source, undefined);
+    assert.equal(viewerState.source, 'ESP32');
+
+    const denied = await command(ctx.base, viewer, 'mute');
+    assert.equal(denied.status, 403);
+
+    const session = await (await fetch(`${ctx.base}/api/session`, { headers: { cookie: operator } })).json();
+    assert.deepEqual(session.user, { name: 'operator', role: 'operator' });
+    assert.equal(session.demo, false);
+
+    const logout = await fetch(`${ctx.base}/api/logout`, { method: 'POST', headers: { cookie: operator } });
+    assert.equal(logout.status, 200);
+    const afterLogout = await fetch(`${ctx.base}/api/state`, { headers: { cookie: operator } });
+    assert.equal(afterLogout.status, 401);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('rahasia tidak pernah ikut terkirim ke dashboard', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const session = await (await fetch(`${ctx.base}/api/session`, { headers: { cookie } })).text();
+    const state = await (await fetch(`${ctx.base}/api/state`, { headers: { cookie } })).text();
+    const health = await (await fetch(`${ctx.base}/healthz`)).text();
+    for (const text of [session, state, health]) {
+      assert.ok(!text.includes(ENV.KUNCI_ALAT));
+      assert.ok(!text.includes(ENV.LIVE_OPERATOR_PASSWORD));
+      assert.ok(!text.includes(ENV.LIVE_VIEWER_PASSWORD));
+    }
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('autentikasi alat dan validasi frame', async () => {
+  const ctx = await startApp();
+  try {
+    const wrongKey = await postFrame(ctx.base, baseFrame(), 'kunci-yang-salah-123456');
+    assert.equal(wrongKey.status, 401);
+
+    const ok = await postFrame(ctx.base, baseFrame());
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { cmd: null, id: 0 });
+
+    const badRange = await postFrame(ctx.base, baseFrame({ gas: 9999 }));
+    assert.equal(badRange.status, 400);
+
+    const inconsistent = await postFrame(ctx.base, baseFrame({ adaGas: true, bahaya: false }));
+    assert.equal(inconsistent.status, 400);
+
+    const wrongDevice = await postFrame(ctx.base, baseFrame({ id: 'esp32-lain' }));
+    assert.equal(wrongDevice.status, 400);
+
+    const disabledSensors = await postFrame(
+      ctx.base,
+      baseFrame({ gasEnabled: false, gas: 0, gasDelta: 0, gasBaseline: 0, flameEnabled: false, api: 0 }),
+    );
+    assert.equal(disabledSensors.status, 200);
+
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const state = await getState(ctx.base, cookie);
+    assert.equal(state.device.online, true);
+    assert.equal(state.telemetry.flameEnabled, false);
+    assert.equal(state.telemetry.bahaya, false);
+    assert.equal(state.events[0].title, 'Perangkat terhubung');
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('sensor api yang dicopot (flameEnabled=false) tidak memicu alarm walau ADC rendah', async () => {
+  const ctx = await startApp();
+  try {
+    const res = await postFrame(ctx.base, baseFrame({ flameEnabled: false, api: 0, adaApi: false, bahaya: false }));
+    assert.equal(res.status, 200);
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.bahaya, false);
+    assert.equal(state.telemetry.adaApi, false);
+    assert.equal(state.telemetry.buzzerNyala, false);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('alur utama: gas bahaya, matikan buzzer, lalu pulih otomatis tanpa reset', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    assert.equal((await postFrame(ctx.base, baseFrame())).status, 200);
+
+    // Gas terdeteksi -> bahaya, buzzer bunyi, katup menutup.
+    ctx.advance(2000);
+    assert.equal((await postFrame(ctx.base, dangerFrame({ uptime: 12 }))).status, 200);
+    let state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.bahaya, true);
+    assert.equal(state.telemetry.valveTutup, true);
+    assert.ok(state.events.some((e) => e.title === 'Gas terdeteksi' && e.level === 'danger'));
+    assert.ok(state.events.some((e) => e.title === 'Katup ditutup otomatis'));
+
+    // Operator menekan Matikan Buzzer.
+    const muteRes = await command(ctx.base, cookie, 'mute');
+    assert.equal(muteRes.status, 202);
+    const muteBody = await muteRes.json();
+    assert.equal(muteBody.command.cmd, 'mute');
+    const commandId = muteBody.command.id;
+    assert.ok(Number.isInteger(commandId) && commandId > 0);
+
+    // Perangkat mengambil perintah lewat balasan POST berikutnya.
+    ctx.advance(2000);
+    const poll = await postFrame(ctx.base, dangerFrame({ uptime: 14 }));
+    assert.equal(poll.status, 200);
+    const reply = await poll.json();
+    assert.equal(reply.cmd, 'mute');
+    assert.equal(reply.id, commandId);
+
+    // Perangkat mengeksekusi perintah dan melapor ack + status buzzer mati.
+    ctx.advance(200);
+    const acked = await postFrame(
+      ctx.base,
+      dangerFrame({
+        uptime: 14,
+        buzzerMuted: true,
+        buzzerNyala: false,
+        cmdId: commandId,
+        cmdOk: true,
+      }),
+    );
+    assert.equal(acked.status, 200);
+    assert.deepEqual(await acked.json(), { cmd: null, id: 0 });
+
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.bahaya, true);
+    assert.equal(state.telemetry.buzzerMuted, true);
+    assert.equal(state.telemetry.buzzerNyala, false);
+    assert.equal(state.telemetry.valveTutup, true);
+    assert.equal(state.command.pending, null);
+    assert.equal(state.command.last.ok, true);
+    assert.ok(state.events.some((e) => e.title === 'Buzzer dimatikan'));
+
+    // Gas hilang -> firmware otomatis mematikan alarm, unmute, dan membuka katup.
+    ctx.advance(3000);
+    assert.equal((await postFrame(ctx.base, baseFrame({ uptime: 17, cmdId: commandId, cmdOk: true }))).status, 200);
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.bahaya, false);
+    assert.equal(state.telemetry.buzzerMuted, false);
+    assert.equal(state.telemetry.valveTutup, false);
+    assert.equal(state.telemetry.buzzerNyala, false);
+    assert.ok(state.events.some((e) => e.title === 'Kondisi aman kembali' && e.level === 'ok'));
+    assert.ok(state.events.some((e) => e.title === 'Katup dibuka otomatis'));
+    assert.ok(!state.events.some((e) => e.title.toLowerCase().includes('reset')));
+
+    // Kejadian baru => buzzer kembali siap dan berbunyi lagi (tidak terkunci).
+    ctx.advance(3000);
+    assert.equal((await postFrame(ctx.base, dangerFrame({ uptime: 20, cmdId: commandId, cmdOk: true }))).status, 200);
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.bahaya, true);
+    assert.equal(state.telemetry.buzzerMuted, false);
+    assert.equal(state.telemetry.buzzerNyala, true);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('katup: tutup manual, buka lagi, dan tidak bisa dibuka saat bahaya', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame());
+
+    const closeRes = await command(ctx.base, cookie, 'valve_close');
+    assert.equal(closeRes.status, 202);
+    const closeId = (await closeRes.json()).command.id;
+    ctx.advance(200);
+    await postFrame(ctx.base, baseFrame({ uptime: 11, valveTutup: true, valveManual: true, cmdId: closeId }));
+    let state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.valveTutup, true);
+    assert.equal(state.telemetry.valveManual, true);
+    assert.equal(state.telemetry.bahaya, false);
+    assert.ok(state.events.some((e) => e.title === 'Katup ditutup manual'));
+
+    const alreadyClosed = await command(ctx.base, cookie, 'valve_close');
+    assert.equal(alreadyClosed.status, 409);
+
+    const openRes = await command(ctx.base, cookie, 'valve_open');
+    assert.equal(openRes.status, 202);
+    const openId = (await openRes.json()).command.id;
+    ctx.advance(200);
+    await postFrame(ctx.base, baseFrame({ uptime: 12, valveTutup: false, valveManual: false, cmdId: openId }));
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.valveTutup, false);
+    assert.equal(state.telemetry.valveManual, false);
+
+    // Saat bahaya, katup sudah tertutup otomatis dan perintah buka ditolak.
+    ctx.advance(2000);
+    await postFrame(ctx.base, dangerFrame({ uptime: 14, cmdId: openId }));
+    const openWhileDanger = await command(ctx.base, cookie, 'valve_open');
+    assert.equal(openWhileDanger.status, 409);
+    assert.match((await openWhileDanger.json()).error, /tidak bisa dibuka/i);
+
+    // Setelah aman, perangkat membuka katup sendiri dan tidak ada perintah tertunda.
+    ctx.advance(3000);
+    await postFrame(ctx.base, baseFrame({ uptime: 17, cmdId: openId }));
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.telemetry.valveTutup, false);
+    assert.equal(state.telemetry.bahaya, false);
+    assert.equal(state.command.pending, null);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('validasi perintah sesuai kondisi perangkat', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame());
+
+    assert.equal((await command(ctx.base, cookie, 'mute')).status, 409);
+    assert.equal((await command(ctx.base, cookie, 'unmute')).status, 409);
+    assert.equal((await command(ctx.base, cookie, 'valve_open')).status, 409);
+    assert.equal((await command(ctx.base, cookie, 'tidak_ada')).status, 400);
+
+    ctx.advance(1000);
+    await postFrame(ctx.base, baseFrame({ uptime: 11, warmup: true, warmupLeft: 50 }));
+    assert.equal((await command(ctx.base, cookie, 'calibrate')).status, 409);
+
+    ctx.advance(1000);
+    await postFrame(ctx.base, dangerFrame({ uptime: 12 }));
+    assert.equal((await command(ctx.base, cookie, 'buzzer_test')).status, 409);
+    assert.equal((await command(ctx.base, cookie, 'calibrate')).status, 409);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('perangkat offline, timeout perintah, dan pending ganda', async () => {
+  const ctx = await startApp({ commandTtlMs: 5000 });
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame());
+
+    const testRes = await command(ctx.base, cookie, 'buzzer_test');
+    assert.equal(testRes.status, 202);
+    const testId = (await testRes.json()).command.id;
+
+    const second = await command(ctx.base, cookie, 'valve_close');
+    assert.equal(second.status, 409);
+    assert.match((await second.json()).error, /menunggu konfirmasi/i);
+
+    // Lewati TTL tapi belum offline (5000 < 8000).
+    ctx.advance(5000);
+    ctx.app.store.tick();
+    let state = await getState(ctx.base, cookie);
+    assert.equal(state.device.online, true);
+    assert.equal(state.command.pending, null);
+    assert.equal(state.command.last.id, testId);
+    assert.equal(state.command.last.timeout, true);
+    assert.equal(state.command.last.ok, false);
+    assert.ok(state.events.some((e) => e.title === 'Perintah gagal: Tes buzzer'));
+
+    // Perangkat tidak mengirim data lebih dari 8 detik -> offline.
+    ctx.advance(4000);
+    ctx.app.store.tick();
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.device.online, false);
+    assert.ok(state.events.some((e) => e.title === 'Perangkat terputus'));
+
+    const offlineCmd = await command(ctx.base, cookie, 'valve_close');
+    assert.equal(offlineCmd.status, 409);
+    assert.match((await offlineCmd.json()).error, /tidak terhubung/i);
+
+    // Perangkat kembali mengirim data -> online kembali, status lama tetap ada.
+    ctx.advance(1000);
+    await postFrame(ctx.base, baseFrame({ uptime: 20 }));
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.device.online, true);
+    assert.ok(state.events.some((e) => e.title === 'Perangkat terhubung kembali'));
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('Origin asing ditolak untuk permintaan yang mengubah data', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const res = await fetch(`${ctx.base}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie, Origin: 'https://jahat.example' },
+      body: JSON.stringify({ cmd: 'mute' }),
+    });
+    assert.equal(res.status, 403);
+
+    const demo = await fetch(`${ctx.base}/api/demo/scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ gas: true }),
+    });
+    assert.equal(demo.status, 404);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('SSE mengirim snapshot awal', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame());
+    const controller = new AbortController();
+    const res = await fetch(`${ctx.base}/api/stream`, {
+      headers: { cookie },
+      signal: controller.signal,
+    });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /text\/event-stream/);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const deadline = Date.now() + 2000;
+    while (!buffer.includes('event: state') && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+    }
+    controller.abort();
+    await reader.cancel().catch(() => {});
+    assert.match(buffer, /event: state/);
+    assert.match(buffer, /"location":"Meja Uji"/);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('data tersimpan setelah server dimulai ulang', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lpg-guard-test-'));
+  try {
+    const first = await startApp({ dataDir: dir });
+    await postFrame(first.base, dangerFrame());
+    await postFrame(first.base, baseFrame({ uptime: 12 }));
+    await first.app.close();
+
+    const second = await startApp({ dataDir: dir });
+    try {
+      const cookie = await login(second.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+      const state = await getState(second.base, cookie);
+      assert.equal(state.device.online, false);
+      assert.equal(state.telemetry.bahaya, false);
+      assert.ok(state.events.some((e) => e.title === 'Gas terdeteksi'));
+      assert.ok(state.events.some((e) => e.title === 'Kondisi aman kembali'));
+      const samples = await (await fetch(`${second.base}/api/samples?range=15m`, { headers: { cookie } })).json();
+      assert.equal(samples.samples.length, 2);
+    } finally {
+      await second.app.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('mode demo: skenario gas, mute, normal, dan hak akses', async () => {
+  const ctx = await startApp({ demo: true });
+  try {
+    const operator = await login(ctx.base, 'operator', 'operator-demo');
+    const viewer = await login(ctx.base, 'pemantau', 'pemantau-demo');
+    const sim = ctx.app.simulator;
+    assert.ok(sim);
+
+    ctx.advance(800);
+    sim.step();
+    let state = await getState(ctx.base, operator);
+    assert.equal(state.demo, true);
+    assert.equal(state.device.online, true);
+    assert.equal(state.telemetry.bahaya, false);
+    assert.equal(state.telemetry.flameEnabled, true);
+
+    const denied = await fetch(`${ctx.base}/api/demo/scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie: viewer },
+      body: JSON.stringify({ gas: true }),
+    });
+    assert.equal(denied.status, 403);
+
+    const scenario = await fetch(`${ctx.base}/api/demo/scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie: operator },
+      body: JSON.stringify({ gas: true }),
+    });
+    assert.equal(scenario.status, 200);
+    assert.deepEqual((await scenario.json()).scenario, { gas: true, api: false });
+
+    ctx.advance(800);
+    sim.step();
+    state = await getState(ctx.base, operator);
+    assert.equal(state.telemetry.bahaya, true);
+    assert.equal(state.telemetry.adaGas, true);
+    assert.equal(state.telemetry.buzzerNyala, true);
+    assert.equal(state.telemetry.valveTutup, true);
+
+    const muteRes = await command(ctx.base, operator, 'mute');
+    assert.equal(muteRes.status, 202);
+    const muteId = (await muteRes.json()).command.id;
+
+    ctx.advance(800);
+    sim.step();
+    ctx.advance(800);
+    sim.step();
+    state = await getState(ctx.base, operator);
+    assert.equal(state.telemetry.bahaya, true);
+    assert.equal(state.telemetry.buzzerMuted, true);
+    assert.equal(state.telemetry.buzzerNyala, false);
+    assert.equal(state.command.pending, null);
+    assert.equal(state.command.last.id, muteId);
+    assert.equal(state.command.last.ok, true);
+
+    await fetch(`${ctx.base}/api/demo/scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie: operator },
+      body: JSON.stringify({ gas: false, api: false }),
+    });
+    ctx.advance(800);
+    sim.step();
+    ctx.advance(800);
+    sim.step();
+    state = await getState(ctx.base, operator);
+    assert.equal(state.telemetry.bahaya, false);
+    assert.equal(state.telemetry.buzzerMuted, false);
+    assert.equal(state.telemetry.valveTutup, false);
+    assert.equal(state.device.online, true);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('insiden tercatat lengkap: pemicu, puncak ADC, mute, katup, dan durasi', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame());
+
+    ctx.advance(1000);
+    await postFrame(ctx.base, dangerFrame({ uptime: 11, gas: 1450, gasDelta: 550 }));
+    let state = await getState(ctx.base, cookie);
+    assert.equal(state.summary.dangerActive, true);
+    assert.equal(state.summary.todayIncidents, 1);
+    assert.equal(state.incidents.length, 1);
+    const activeId = state.incidents[0].id;
+    assert.equal(state.summary.activeIncidentId, activeId);
+    assert.equal(state.incidents[0].endedAt, null);
+    assert.deepEqual(state.incidents[0].causes, ['gas']);
+
+    ctx.advance(1000);
+    await postFrame(ctx.base, dangerFrame({ uptime: 12, gas: 1520, gasDelta: 620 }));
+
+    const muteRes = await command(ctx.base, cookie, 'mute');
+    const muteId = (await muteRes.json()).command.id;
+    ctx.advance(500);
+    const poll = await (await postFrame(ctx.base, dangerFrame({ uptime: 12, gas: 1500, gasDelta: 600 }))).json();
+    assert.equal(poll.cmd, 'mute');
+    ctx.advance(200);
+    await postFrame(
+      ctx.base,
+      dangerFrame({
+        uptime: 12,
+        gas: 1490,
+        gasDelta: 590,
+        buzzerMuted: true,
+        buzzerNyala: false,
+        cmdId: muteId,
+      }),
+    );
+
+    ctx.advance(2800);
+    await postFrame(ctx.base, baseFrame({ uptime: 15, cmdId: muteId }));
+    state = await getState(ctx.base, cookie);
+    assert.equal(state.summary.dangerActive, false);
+    assert.equal(state.summary.activeIncidentId, null);
+    assert.equal(state.summary.todayIncidents, 1);
+    assert.equal(state.summary.todayMuted, 1);
+    const incident = state.incidents[0];
+    assert.equal(incident.id, activeId);
+    assert.equal(incident.endedAt !== null, true);
+    assert.equal(incident.durationMs, 4500);
+    assert.equal(incident.peakGas, 1520);
+    assert.equal(incident.peakGasDelta, 620);
+    assert.equal(incident.mutedDuring, true);
+    assert.equal(incident.valveClosed, true);
+    assert.equal(incident.closedByReboot, false);
+    assert.deepEqual(incident.causes, ['gas']);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('insiden ditutup saat perangkat reboot di tengah bahaya', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame({ uptime: 50 }));
+    ctx.advance(1000);
+    await postFrame(ctx.base, dangerFrame({ uptime: 51 }));
+    ctx.advance(2000);
+    await postFrame(ctx.base, baseFrame({ uptime: 5 }));
+    const state = await getState(ctx.base, cookie);
+    assert.equal(state.incidents.length, 1);
+    assert.equal(state.incidents[0].closedByReboot, true);
+    assert.equal(state.incidents[0].durationMs, 2000);
+    assert.equal(state.incidents[0].endedAt !== null, true);
+    assert.ok(state.events.some((e) => e.title === 'Perangkat menyala ulang'));
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('mode atur Wi-Fi lewat perintah: ditolak saat bahaya, berhasil saat aman', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame());
+
+    const res = await command(ctx.base, cookie, 'wifi_setup');
+    assert.equal(res.status, 202);
+    const pending = (await res.json()).command;
+    assert.equal(pending.cmd, 'wifi_setup');
+
+    ctx.advance(1000);
+    const reply = await (await postFrame(ctx.base, baseFrame({ uptime: 11 }))).json();
+    assert.equal(reply.cmd, 'wifi_setup');
+    assert.equal(reply.id, pending.id);
+
+    ctx.advance(200);
+    await postFrame(ctx.base, baseFrame({ uptime: 11, cmdId: pending.id, cmdOk: true }));
+    let state = await getState(ctx.base, cookie);
+    assert.equal(state.command.pending, null);
+    assert.equal(state.command.last.ok, true);
+    assert.equal(state.command.last.cmd, 'wifi_setup');
+    assert.ok(state.events.some((e) => e.title === 'Mode atur Wi-Fi diminta'));
+
+    ctx.advance(1000);
+    await postFrame(ctx.base, dangerFrame({ uptime: 12, cmdId: pending.id }));
+    const denied = await command(ctx.base, cookie, 'wifi_setup');
+    assert.equal(denied.status, 409);
+    assert.match((await denied.json()).error, /Wi-Fi/i);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('konfigurasi live wajib punya kunci dan sandi', () => {
+  assert.throws(() => createApp({ env: { ...ENV, KUNCI_ALAT: 'pendek' }, demo: false }), /KUNCI_ALAT/);
+  assert.throws(() => createApp({ env: { ...ENV, LIVE_OPERATOR_PASSWORD: '' }, demo: false }), /LIVE_OPERATOR_PASSWORD/);
+  assert.throws(
+    () => createApp({ env: { ...ENV, LIVE_VIEWER_PASSWORD: ENV.LIVE_OPERATOR_PASSWORD }, demo: false }),
+    /berbeda/,
+  );
+});

@@ -1,0 +1,610 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fail } from './errors.js';
+
+export const COMMANDS = ['mute', 'unmute', 'valve_close', 'valve_open', 'buzzer_test', 'calibrate', 'wifi_setup'];
+export const RANGES = { '1m': 60_000, '5m': 300_000, '15m': 900_000 };
+
+const SAMPLE_WINDOW_MS = 15 * 60_000;
+const MAX_SAMPLES = 600;
+const MAX_EVENTS = 200;
+const iso = (ms) => new Date(ms).toISOString();
+const isBool = (v) => typeof v === 'boolean';
+const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+
+const LABELS = {
+  mute: 'Matikan buzzer',
+  unmute: 'Nyalakan buzzer',
+  valve_close: 'Tutup katup',
+  valve_open: 'Buka katup',
+  buzzer_test: 'Tes buzzer',
+  calibrate: 'Kalibrasi sensor gas',
+  wifi_setup: 'Mode atur Wi-Fi',
+};
+
+const REJECT_HINT = {
+  mute: 'Buzzer sudah tidak berbunyi atau kondisi sudah aman.',
+  unmute: 'Tidak ada alarm aktif.',
+  valve_open: 'Katup hanya bisa dibuka setelah gas dan api tidak terdeteksi.',
+  valve_close: 'Katup sudah dalam keadaan tertutup.',
+  buzzer_test: 'Tes buzzer tidak dijalankan saat bahaya aktif.',
+  calibrate: 'Kalibrasi membutuhkan sensor gas yang siap dan kondisi aman.',
+  wifi_setup: 'Mode atur Wi-Fi tidak bisa dibuka saat bahaya aktif.',
+};
+
+const wibDay = (ms) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10);
+
+export function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} dtk`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} mnt ${s % 60} dtk`;
+  return `${Math.floor(m / 60)} jam ${m % 60} mnt`;
+}
+
+function causeList(f) {
+  const out = [];
+  if (f.adaGas) out.push('gas');
+  if (f.adaApi) out.push('api');
+  return out;
+}
+
+function causeText(list) {
+  const names = list.map((c) => (c === 'gas' ? 'Gas' : 'Api'));
+  if (names.length === 2) return 'Gas dan api';
+  return names[0] || '';
+}
+
+function dangerTitle(causes) {
+  if (causes.length === 2) return 'Gas dan api terdeteksi';
+  return causes[0] === 'api' ? 'Api terdeteksi' : 'Gas terdeteksi';
+}
+
+function dangerDetail(f) {
+  const parts = [];
+  if (f.adaGas) parts.push(`Gas ${f.gas} ADC (+${Math.max(0, f.gasDelta)} dari baseline ${f.gasBaseline})`);
+  if (f.adaApi) parts.push(`Api ${f.api} ADC (batas < ${f.flameThreshold})`);
+  return parts.join(' · ');
+}
+
+function normalizeFrame(raw, deviceId) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(400, 'Data alat tidak valid.');
+  if (raw.id !== undefined && raw.id !== deviceId) fail(400, 'ID alat tidak dikenal.');
+
+  const flags = [
+    'gasEnabled', 'flameEnabled', 'warmup', 'adaGas', 'adaApi', 'bahaya',
+    'buzzerMuted', 'buzzerNyala', 'valveTutup', 'valveManual',
+  ];
+  for (const key of flags) {
+    if (!isBool(raw[key])) fail(400, `Field ${key} harus boolean.`);
+  }
+
+  const numbers = [
+    ['gas', 0, 4095],
+    ['gasBaseline', 0, 4095],
+    ['gasDelta', -4095, 4095],
+    ['gasMargin', 0, 4095],
+    ['api', 0, 4095],
+    ['flameThreshold', 0, 4095],
+    ['uptime', 0, Number.MAX_SAFE_INTEGER],
+  ];
+  for (const [key, min, max] of numbers) {
+    if (!isInt(raw[key], min, max)) fail(400, `Field ${key} tidak valid.`);
+  }
+  if (raw.warmupLeft !== undefined && !isInt(raw.warmupLeft, 0, 86_400)) fail(400, 'Field warmupLeft tidak valid.');
+  if (raw.rssi !== undefined && raw.rssi !== null && !isInt(raw.rssi, -150, 10)) fail(400, 'Field rssi tidak valid.');
+  if (raw.ip !== undefined && (typeof raw.ip !== 'string' || raw.ip.length > 40)) fail(400, 'Field ip tidak valid.');
+  if (raw.ssid !== undefined && (typeof raw.ssid !== 'string' || raw.ssid.length > 40)) fail(400, 'Field ssid tidak valid.');
+  if (raw.fw !== undefined && (typeof raw.fw !== 'string' || raw.fw.length > 24)) fail(400, 'Field fw tidak valid.');
+  if (raw.cmdId !== undefined && !isInt(raw.cmdId, 0, 4_294_967_295)) fail(400, 'Field cmdId tidak valid.');
+  if (raw.cmdOk !== undefined && !isBool(raw.cmdOk)) fail(400, 'Field cmdOk tidak valid.');
+  if (raw.bahaya !== (raw.adaGas || raw.adaApi)) fail(400, 'Status bahaya tidak konsisten.');
+
+  return {
+    fw: raw.fw || '?',
+    gas: raw.gas,
+    gasBaseline: raw.gasBaseline,
+    gasDelta: raw.gasDelta,
+    gasMargin: raw.gasMargin,
+    gasEnabled: raw.gasEnabled,
+    api: raw.api,
+    flameThreshold: raw.flameThreshold,
+    flameEnabled: raw.flameEnabled,
+    warmup: raw.warmup,
+    warmupLeft: raw.warmupLeft || 0,
+    adaGas: raw.adaGas,
+    adaApi: raw.adaApi,
+    bahaya: raw.bahaya,
+    buzzerMuted: raw.buzzerMuted,
+    buzzerNyala: raw.buzzerNyala,
+    valveTutup: raw.valveTutup,
+    valveManual: raw.valveManual,
+    uptime: raw.uptime,
+    rssi: raw.rssi ?? null,
+    ip: raw.ip || '',
+    ssid: raw.ssid || '',
+    cmdId: raw.cmdId || 0,
+    cmdOk: raw.cmdOk !== false,
+  };
+}
+
+export class Store {
+  constructor({
+    demo = false,
+    filePath = null,
+    now = Date.now,
+    location = 'Rumah Idaman',
+    deviceId = 'esp32-01',
+    onlineMs = 8000,
+    commandTtlMs = 8000,
+  } = {}) {
+    this.demo = demo;
+    this.filePath = filePath;
+    this.now = now;
+    this.location = location;
+    this.deviceId = deviceId;
+    this.onlineMs = onlineMs;
+    this.commandTtlMs = commandTtlMs;
+
+    this.latest = null;
+    this.lastSeen = 0;
+    this.online = false;
+    this.samples = [];
+    this.events = [];
+    this.pending = null;
+    this.lastCommand = null;
+    this.dangerSince = null;
+    this.incidents = [];
+    this.nextIncidentId = 1;
+    this.listeners = new Set();
+    this.nextEventId = 1;
+    this.nextCmdId = Math.max(Math.floor(now() / 1000), 1);
+    this.simulator = null;
+    this.saveTimer = null;
+    this.dirty = false;
+
+    this.load();
+  }
+
+  load() {
+    if (!this.filePath || !existsSync(this.filePath)) return;
+    try {
+      const data = JSON.parse(readFileSync(this.filePath, 'utf8'));
+      if (data && typeof data === 'object') {
+        this.latest = data.latest || null;
+        this.lastSeen = Number.isFinite(data.lastSeen) ? data.lastSeen : 0;
+        this.samples = Array.isArray(data.samples) ? data.samples.filter((s) => Number.isFinite(s?.t)) : [];
+        this.events = Array.isArray(data.events) ? data.events.slice(0, MAX_EVENTS) : [];
+        this.lastCommand = data.lastCommand || null;
+        this.dangerSince = Number.isFinite(data.dangerSince) ? data.dangerSince : null;
+        this.incidents = Array.isArray(data.incidents) ? data.incidents.filter((i) => Number.isFinite(i?.startedAt)) : [];
+        this.nextIncidentId = Number.isFinite(data.nextIncidentId)
+          ? data.nextIncidentId
+          : this.incidents.length + 1;
+        this.nextEventId = Number.isFinite(data.nextEventId) ? data.nextEventId : this.events.length + 1;
+        this.nextCmdId = Math.max(
+          Number.isFinite(data.nextCmdId) ? data.nextCmdId : 1,
+          Math.floor(this.now() / 1000),
+        );
+      }
+    } catch {
+      // Berkas rusak diabaikan; server mulai dengan riwayat kosong.
+    }
+    this.online = false;
+    this.pending = null;
+  }
+
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit() {
+    for (const fn of this.listeners) {
+      try {
+        fn();
+      } catch (err) {
+        console.error('Gagal memberi tahu panel:', err?.message || err);
+      }
+    }
+  }
+
+  markDirty() {
+    if (!this.filePath) return;
+    this.dirty = true;
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.flush();
+    }, 600);
+    this.saveTimer.unref?.();
+  }
+
+  flush() {
+    if (!this.filePath || !this.dirty) return;
+    try {
+      mkdirSync(dirname(this.filePath), { recursive: true });
+      writeFileSync(
+        this.filePath,
+        JSON.stringify({
+          latest: this.latest,
+          lastSeen: this.lastSeen,
+          samples: this.samples,
+          events: this.events,
+          lastCommand: this.lastCommand,
+          dangerSince: this.dangerSince,
+          incidents: this.incidents,
+          nextIncidentId: this.nextIncidentId,
+          nextEventId: this.nextEventId,
+          nextCmdId: this.nextCmdId,
+        }),
+      );
+      this.dirty = false;
+    } catch (err) {
+      console.error('Gagal menyimpan data:', err?.message || err);
+    }
+  }
+
+  close() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.flush();
+    this.listeners.clear();
+  }
+
+  log(type, level, title, detail = '') {
+    this.events.unshift({
+      id: `ev-${this.nextEventId++}`,
+      at: iso(this.now()),
+      type,
+      level,
+      title,
+      detail,
+    });
+    if (this.events.length > MAX_EVENTS) this.events.length = MAX_EVENTS;
+  }
+
+  resolveCommand(f) {
+    if (!this.pending || f.cmdId !== this.pending.id) return;
+    const p = this.pending;
+    this.pending = null;
+    const now = this.now();
+    this.lastCommand = {
+      id: p.id,
+      cmd: p.cmd,
+      ok: f.cmdOk,
+      by: p.by,
+      at: iso(now),
+      timeout: false,
+    };
+    if (!f.cmdOk) {
+      const hint = REJECT_HINT[p.cmd] ? ` ${REJECT_HINT[p.cmd]}` : '';
+      this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, `Ditolak perangkat.${hint}`.trim());
+    } else if (p.cmd === 'buzzer_test') {
+      this.log('control', 'info', 'Tes buzzer dijalankan', `Oleh ${p.by}.`);
+    } else if (p.cmd === 'calibrate') {
+      this.log('control', 'info', 'Kalibrasi ulang sensor gas', `Baseline baru: ${f.gasBaseline} ADC.`);
+    } else if (p.cmd === 'wifi_setup') {
+      this.log(
+        'device',
+        'info',
+        'Mode atur Wi-Fi diminta',
+        'ESP32 membuka hotspot LPG-Guard-Setup. Sambungkan HP lalu buka http://192.168.4.1.',
+      );
+    }
+  }
+
+  activeIncident() {
+    return this.incidents.find((i) => i.endedAt == null) || null;
+  }
+
+  openIncident(f, now) {
+    const incident = {
+      id: `inc-${this.nextIncidentId++}`,
+      startedAt: now,
+      endedAt: null,
+      durationMs: null,
+      causes: causeList(f),
+      peakGas: f.gas,
+      peakGasDelta: f.gasDelta,
+      minApi: f.api,
+      mutedDuring: f.buzzerMuted,
+      valveClosed: f.valveTutup,
+      closedByReboot: false,
+    };
+    this.incidents.unshift(incident);
+    if (this.incidents.length > 100) this.incidents.length = 100;
+  }
+
+  updateIncident(incident, f) {
+    if (!incident) return;
+    for (const cause of causeList(f)) {
+      if (!incident.causes.includes(cause)) incident.causes.push(cause);
+    }
+    incident.peakGas = Math.max(incident.peakGas, f.gas);
+    incident.peakGasDelta = Math.max(incident.peakGasDelta, f.gasDelta);
+    incident.minApi = Math.min(incident.minApi, f.api);
+    if (f.buzzerMuted) incident.mutedDuring = true;
+    if (f.valveTutup) incident.valveClosed = true;
+  }
+
+  closeIncident(now, extra = {}) {
+    const incident = this.activeIncident();
+    if (!incident) return;
+    incident.endedAt = now;
+    incident.durationMs = Math.max(0, now - incident.startedAt);
+    Object.assign(incident, extra);
+  }
+
+  logTransitions(base, f, now) {
+    const causes = causeList(f);
+    const prevCauses = base ? causeList(base) : [];
+
+    if (!base) {
+      if (f.bahaya) {
+        this.dangerSince = now;
+        this.openIncident(f, now);
+        this.log('alarm', 'danger', dangerTitle(causes), dangerDetail(f));
+      }
+    } else if (!base.bahaya && f.bahaya) {
+      this.dangerSince = now;
+      this.openIncident(f, now);
+      this.log('alarm', 'danger', dangerTitle(causes), dangerDetail(f));
+    } else if (base.bahaya && !f.bahaya) {
+      const duration = this.dangerSince ? formatDuration((now - this.dangerSince) / 1000) : null;
+      this.closeIncident(now);
+      this.dangerSince = null;
+      this.log(
+        'alarm',
+        'ok',
+        'Kondisi aman kembali',
+        duration ? `Bahaya berlangsung ${duration}. Alarm dan buzzer siap lagi.` : 'Alarm dan buzzer siap lagi.',
+      );
+    } else if (base.bahaya && f.bahaya) {
+      const added = causes.filter((c) => !prevCauses.includes(c));
+      const removed = prevCauses.filter((c) => !causes.includes(c));
+      if (added.length) this.log('alarm', 'danger', `Bahaya bertambah: ${causeText(added).toLowerCase()}`, dangerDetail(f));
+      if (removed.length) this.log('alarm', 'warn', `${causeText(removed)} tidak lagi terdeteksi`, 'Masih ada bahaya lain.');
+    }
+    if (f.bahaya) this.updateIncident(this.activeIncident(), f);
+    if (!f.bahaya && !base) this.dangerSince = null;
+
+    if (base && f.bahaya && base.buzzerMuted !== f.buzzerMuted) {
+      if (f.buzzerMuted) {
+        this.log(
+          'control',
+          'warn',
+          'Buzzer dimatikan',
+          'Suara dibisukan. Status bahaya tetap aktif sampai sensor kembali normal.',
+        );
+      } else {
+        this.log('control', 'info', 'Buzzer dinyalakan lagi', 'Buzzer akan berbunyi selama bahaya masih terdeteksi.');
+      }
+    }
+
+    if (base && base.valveTutup !== f.valveTutup) {
+      if (f.valveTutup) {
+        if (f.bahaya && !f.valveManual) {
+          this.log('control', 'warn', 'Katup ditutup otomatis', 'Karena gas atau api terdeteksi.');
+        } else {
+          this.log('control', 'info', 'Katup ditutup manual', 'Melalui panel kendali.');
+        }
+      } else if (base.bahaya && !f.bahaya) {
+        this.log('control', 'ok', 'Katup dibuka otomatis', 'Kondisi sudah aman.');
+      } else {
+        this.log('control', 'info', 'Katup dibuka', 'Melalui panel kendali.');
+      }
+    }
+
+    if (base && base.warmup && !f.warmup) {
+      this.log('device', 'ok', 'Sensor gas siap', `Baseline ${f.gasBaseline} ADC.`);
+    }
+    if (base && !base.warmup && f.warmup) {
+      this.log('device', 'info', 'Pemanasan sensor gas dimulai', 'Deteksi gas aktif setelah pemanasan selesai.');
+    }
+  }
+
+  ingest(rawFrame) {
+    const f = normalizeFrame(rawFrame, this.deviceId);
+    const now = this.now();
+    const prev = this.latest;
+    const wasOnline = this.online;
+    const rebooted = !!prev && f.uptime + 5 < prev.uptime;
+
+    this.resolveCommand(f);
+
+    if (!wasOnline) {
+      this.log(
+        'device',
+        'info',
+        prev ? 'Perangkat terhubung kembali' : 'Perangkat terhubung',
+        `${f.fw}${f.ip ? ` · ${f.ip}` : ''}`,
+      );
+    }
+    if (rebooted) {
+      if (this.activeIncident()) this.closeIncident(now, { closedByReboot: true });
+      this.dangerSince = null;
+      this.log(
+        'device',
+        'warn',
+        'Perangkat menyala ulang',
+        prev?.bahaya
+          ? 'Status bahaya sebelumnya tidak berlaku lagi sampai data baru masuk.'
+          : 'ESP32 memulai ulang.',
+      );
+    }
+
+    const base = rebooted ? null : prev;
+    this.logTransitions(base, f, now);
+
+    this.latest = { ...f, receivedAt: iso(now) };
+    this.lastSeen = now;
+    this.online = true;
+
+    if (f.gasEnabled || f.flameEnabled) {
+      this.samples.push({
+        t: now,
+        gas: f.gas,
+        api: f.api,
+        gasDelta: f.gasDelta,
+        gasBaseline: f.gasBaseline,
+        gasMargin: f.gasMargin,
+        gasEnabled: f.gasEnabled,
+        flameEnabled: f.flameEnabled,
+        flameThreshold: f.flameThreshold,
+        warmup: f.warmup,
+        bahaya: f.bahaya,
+      });
+      const cutoff = now - SAMPLE_WINDOW_MS;
+      while (this.samples.length && (this.samples[0].t < cutoff || this.samples.length > MAX_SAMPLES)) {
+        this.samples.shift();
+      }
+    }
+
+    this.markDirty();
+    this.emit();
+    return this.pending ? { cmd: this.pending.cmd, id: this.pending.id } : { cmd: null, id: 0 };
+  }
+
+  tick() {
+    const now = this.now();
+    let changed = false;
+
+    if (this.online && now - this.lastSeen > this.onlineMs) {
+      this.online = false;
+      this.log(
+        'device',
+        'warn',
+        'Perangkat terputus',
+        `Tidak ada data lebih dari ${Math.round(this.onlineMs / 1000)} detik. Kondisi terakhir belum tentu kondisi sekarang.`,
+      );
+      changed = true;
+    }
+
+    if (this.pending && now - this.pending.at >= this.commandTtlMs) {
+      const p = this.pending;
+      this.pending = null;
+      this.lastCommand = {
+        id: p.id,
+        cmd: p.cmd,
+        ok: false,
+        by: p.by,
+        at: iso(now),
+        timeout: true,
+      };
+      this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, 'Perangkat tidak merespons (timeout).');
+      changed = true;
+    }
+
+    if (changed) {
+      this.markDirty();
+      this.emit();
+    }
+  }
+
+  submitCommand(cmd, by) {
+    if (!COMMANDS.includes(cmd)) fail(400, 'Perintah tidak dikenal.');
+    const now = this.now();
+    if (!this.online || !this.latest || now - this.lastSeen > this.onlineMs) {
+      fail(409, 'Perangkat sedang tidak terhubung. Perintah tidak dikirim.');
+    }
+    if (this.pending) fail(409, 'Masih ada perintah yang menunggu konfirmasi perangkat.');
+    const t = this.latest;
+
+    if (cmd === 'mute') {
+      if (!t.bahaya) fail(409, 'Buzzer tidak sedang berbunyi.');
+      if (t.buzzerMuted) fail(409, 'Buzzer sudah dimatikan.');
+    } else if (cmd === 'unmute') {
+      if (!t.bahaya) fail(409, 'Tidak ada alarm aktif.');
+      if (!t.buzzerMuted) fail(409, 'Buzzer sedang berbunyi.');
+    } else if (cmd === 'valve_close') {
+      if (t.valveTutup) fail(409, 'Katup sudah tertutup.');
+    } else if (cmd === 'valve_open') {
+      if (t.bahaya) fail(409, 'Katup tidak bisa dibuka saat gas atau api masih terdeteksi.');
+      if (!t.valveTutup) fail(409, 'Katup sudah terbuka.');
+    } else if (cmd === 'buzzer_test') {
+      if (t.bahaya) fail(409, 'Buzzer sedang berbunyi karena bahaya.');
+    } else if (cmd === 'calibrate') {
+      if (!t.gasEnabled) fail(409, 'Sensor gas sedang dinonaktifkan.');
+      if (t.warmup) fail(409, 'Tunggu pemanasan sensor gas selesai.');
+      if (t.bahaya) fail(409, 'Kalibrasi tidak bisa dilakukan saat bahaya masih terdeteksi.');
+    } else if (cmd === 'wifi_setup') {
+      if (t.bahaya) fail(409, 'Mode atur Wi-Fi tidak bisa dibuka saat gas atau api masih terdeteksi.');
+    }
+
+    this.nextCmdId = Math.max(Math.floor(now / 1000), this.nextCmdId + 1);
+    if (this.nextCmdId > 4_294_967_295) this.nextCmdId = 1;
+    this.pending = { id: this.nextCmdId, cmd, by, at: now };
+    this.markDirty();
+    this.emit();
+    return { id: this.pending.id, cmd, by, at: iso(now) };
+  }
+
+  getSamples(range) {
+    const span = RANGES[range];
+    if (!span) fail(400, 'Rentang waktu tidak dikenal.');
+    const cutoff = this.now() - span;
+    return this.samples
+      .filter((s) => s.t >= cutoff)
+      .map((s) => ({
+        at: iso(s.t),
+        gas: s.gas,
+        api: s.api,
+        gasDelta: s.gasDelta,
+        gasBaseline: s.gasBaseline,
+        gasMargin: s.gasMargin,
+        gasEnabled: s.gasEnabled,
+        flameEnabled: s.flameEnabled,
+        flameThreshold: s.flameThreshold,
+        warmup: s.warmup,
+        bahaya: s.bahaya,
+      }));
+  }
+
+  formatIncident(incident) {
+    return {
+      ...incident,
+      startedAt: iso(incident.startedAt),
+      endedAt: incident.endedAt != null ? iso(incident.endedAt) : null,
+    };
+  }
+
+  summary(now) {
+    const today = wibDay(now);
+    const todayIncidents = this.incidents.filter((i) => wibDay(i.startedAt) === today);
+    const active = this.activeIncident();
+    return {
+      todayIncidents: todayIncidents.length,
+      todayMuted: todayIncidents.filter((i) => i.mutedDuring).length,
+      totalIncidents: this.incidents.length,
+      activeIncidentId: active ? active.id : null,
+      dangerActive: !!active,
+    };
+  }
+
+  snapshot() {
+    const now = this.now();
+    return {
+      time: iso(now),
+      demo: this.demo,
+      source: this.demo ? 'Simulasi' : 'ESP32',
+      device: {
+        id: this.deviceId,
+        location: this.location,
+        online: this.online,
+        ageMs: this.latest ? Math.max(0, now - this.lastSeen) : null,
+      },
+      telemetry: this.latest,
+      command: {
+        pending: this.pending ? { ...this.pending, at: iso(this.pending.at) } : null,
+        last: this.lastCommand,
+      },
+      events: this.events.slice(0, 80),
+      incidents: this.incidents.slice(0, 40).map((i) => this.formatIncident(i)),
+      summary: this.summary(now),
+      demoScenario: this.simulator ? { ...this.simulator.scenario } : null,
+    };
+  }
+}

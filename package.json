@@ -1,16 +1,15 @@
 {
-  "name": "lpg-guard-web",
-  "version": "1.1.0",
+  "name": "lpg-guard",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
+  "description": "LPG Guard — deteksi gas dan api ESP32 dengan dashboard web sederhana.",
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
-    "postinstall": "npm ci --prefix backend --no-audit --no-fund",
-    "start": "node --env-file-if-exists=backend/.env --env-file-if-exists=.env.local server.js",
+    "start": "node --env-file-if-exists=backend/.env server.js",
     "demo": "node server.js --demo",
-    "simulasi": "node --env-file-if-exists=.env.local simulasi.js",
-    "test": "npm test --prefix backend"
+    "test": "node --test backend/test/server.test.js"
   }
 }

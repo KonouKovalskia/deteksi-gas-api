@@ -1,209 +1,183 @@
-import { randomUUID } from 'node:crypto';
-import { iso, check, blocked, types } from './guard.js';
+export function createDemoSimulator(store, { auto = true, intervalMs = 800 } = {}) {
+  const CLEAR_MS = 1200;
+  const scenario = { gas: false, api: false };
+  const startedAt = store.now();
 
-export class Simulator {
-  constructor(g) {
-    check(g.sim, 403);
-    this.g = g;
-    this.start = g.now();
-    this.bootId = randomUUID();
-    this.seq = 0;
-    this.frame = 0;
-    this.mode = 'normal';
-    this.alarm = g.active
-      ? {
-          incidentId: g.active.incidentId,
-          latched: true,
-          openedAt: g.active.openedAt,
-          causes: g.active.causes,
-          activeTriggers: [],
-        }
-      : null;
-    this.armed = !this.alarm && !g.last;
-    this.cache = new Map();
-    this.work = [];
-    this.test = null;
-    this.nextReply = 'normal';
-    g.send = (wire) => this.work.push({ wire, at: g.now() + 350, reply: this.nextReply });
-    this.connect();
-  }
-  base() {
-    return { schemaVersion: 1, deviceId: this.g.device, bootId: this.bootId, linkId: this.linkId };
-  }
-  connect() {
-    this.linkId = randomUUID();
-    this.connected = true;
-    this.g.pathReady = true;
-    this.g.presence({ ...this.base(), status: 'online' });
-    this.sample();
-  }
-  scenario(s) {
-    if (['reject', 'timeout', 'late'].includes(s)) {
-      this.nextReply = s;
-      return;
+  let gasActive = false;
+  let gasClearSince = 0;
+  let apiActive = false;
+  let apiClearSince = 0;
+  let muted = false;
+  let valveManual = false;
+  let testUntil = 0;
+  let gasBaseline = 900;
+  let ackId = 0;
+  let ackOk = true;
+  let nextCommand = null;
+  let stepCount = 0;
+  let timer = null;
+
+  function applyCommand(cmd) {
+    const danger = gasActive || apiActive;
+    if (cmd === 'mute') {
+      if (!danger) return false;
+      muted = true;
+      return true;
     }
-    if (s === 'offline') {
-      this.armed = false;
-      this.test = null;
-      this.connected = false;
-      this.g.presence({ ...this.base(), status: 'offline' });
-      return;
+    if (cmd === 'unmute') {
+      muted = false;
+      return true;
     }
-    if (s === 'reconnect' || s === 'reboot') {
-      this.armed = false;
-      this.test = null;
-      if (s === 'reboot') {
-        this.bootId = randomUUID();
-        this.seq = 0;
-        this.start = this.g.now();
-      }
-      this.connect();
-      return;
+    if (cmd === 'valve_close') {
+      valveManual = true;
+      return true;
     }
-    if (s === 'local-check' || s === 'arm') {
-      check(
-        this.mode === 'normal' && this.connected,
-        409,
-        'Pilih Normal dan sambungkan simulator terlebih dahulu',
-      );
-      if (s === 'local-check') {
-        this.alarm = null;
-        this.armed = false;
-      } else {
-        check(!this.alarm, 409, 'Simulasikan pemeriksaan lokal dahulu');
-        this.armed = true;
+    if (cmd === 'valve_open') {
+      if (danger) return false;
+      valveManual = false;
+      return true;
+    }
+    if (cmd === 'buzzer_test') {
+      if (danger) return false;
+      testUntil = store.now() + 1500;
+      return true;
+    }
+    if (cmd === 'calibrate') {
+      if (danger) return false;
+      gasBaseline = 900;
+      return true;
+    }
+    return false;
+  }
+
+  function step() {
+    const now = store.now();
+    stepCount += 1;
+
+    if (nextCommand && nextCommand.cmd) {
+      const { cmd, id } = nextCommand;
+      nextCommand = null;
+      ackOk = applyCommand(cmd);
+      ackId = id;
+    }
+
+    const noise = Math.round(Math.sin(stepCount * 0.7) * 8 + Math.cos(stepCount * 1.9) * 5);
+    const gas = scenario.gas ? 1490 + noise : 900 + noise;
+    const api = scenario.api ? 360 + Math.abs(noise) : 4095 - Math.abs(noise);
+
+    if (scenario.gas) {
+      gasActive = true;
+      gasClearSince = 0;
+    } else if (gasActive) {
+      if (!gasClearSince) gasClearSince = now;
+      if (now - gasClearSince >= CLEAR_MS) {
+        gasActive = false;
+        gasClearSince = 0;
       }
     } else {
-      check(
-        ['normal', 'warm-up', 'gas', 'api', 'keduanya', 'fault', 'warm-fire', 'clock', 'stale'].includes(
-          s,
-        ),
-      );
-      this.mode = s;
-      if (s !== 'normal') {
-        this.armed = false;
-        this.test = null;
+      gasClearSince = 0;
+    }
+
+    if (scenario.api) {
+      apiActive = true;
+      apiClearSince = 0;
+    } else if (apiActive) {
+      if (!apiClearSince) apiClearSince = now;
+      if (now - apiClearSince >= CLEAR_MS) {
+        apiActive = false;
+        apiClearSince = 0;
       }
-    }
-    this.sample();
-  }
-  state() {
-    const mode = this.mode,
-      now = this.g.now(),
-      sync = mode !== 'clock';
-    const gas = ['gas', 'keduanya'].includes(mode),
-      flame = ['api', 'keduanya', 'warm-fire'].includes(mode);
-    const warming = ['warm-up', 'warm-fire'].includes(mode),
-      fault = mode === 'fault';
-    const active = [...(gas ? ['gas'] : []), ...(flame ? ['flame'] : [])];
-    if (active.length) {
-      this.alarm ??= { incidentId: randomUUID(), latched: true, openedAt: iso(now), causes: [] };
-      this.alarm.causes = [...new Set([...this.alarm.causes, ...active])];
-      this.test = null;
-      this.armed = false;
-    }
-    if (this.alarm) this.alarm.activeTriggers = active;
-    return {
-      ...this.base(),
-      seq: this.seq,
-      clockSynced: sync,
-      sampledAt: sync ? iso(now) : null,
-      uptimeMs: now - this.start,
-      firmwareVersion: 'sim-1.0',
-      configRevision: 1,
-      rssiDbm: -54,
-      gas: {
-        health: fault ? 'fault' : warming ? 'warming' : 'ready',
-        rawAdc: fault
-          ? null
-          : gas
-            ? 1690
-            : Math.round(1190 + 32 * Math.sin(this.frame / 4) + 16 * Math.cos(this.frame * 1.7)),
-        detected: warming || fault ? null : gas,
-        baselineAdc: 1200,
-        thresholdAdc: 1350,
-      },
-      flame: { health: 'ready', rawAdc: flame ? 870 : Math.round(2180 + 21 * Math.cos(this.frame / 8) + 9 * Math.sin(this.frame * 1.4)), detected: flame, thresholdAdc: 1500 },
-      alarm: structuredClone(this.alarm),
-      outputs: {
-        buzzer: this.alarm ? 'alarm' : this.test === 'BUZZER_TEST' ? 'test' : 'off',
-        relayEnergized: this.test === 'RELAY_TEST',
-        valvePosition: 'unknown',
-      },
-      capabilities: {
-        benchMode: true,
-        benchArmed: this.armed,
-        buzzerTest: true,
-        relayTest: true,
-        outputStop: true,
-        valveFeedback: false,
-      },
-    };
-  }
-  sample() {
-    if (!this.connected || this.mode === 'stale') return;
-    this.seq++;
-    this.frame++;
-    this.g.ingest(this.state());
-    this.next = this.g.now() + 2000;
-  }
-  execute(w, reject = false) {
-    if (this.cache.has(w.commandId)) return this.cache.get(w.commandId);
-    let reason = 'OK';
-    if (
-      w.targetBootId !== this.bootId ||
-      w.targetLinkId !== this.linkId ||
-      w.deviceId !== this.g.device ||
-      !this.connected
-    )
-      reason = 'SESSION';
-    else if (
-      !(
-        Date.parse(w.issuedAt) <= this.g.now() &&
-        this.g.now() < Date.parse(w.expiresAt) &&
-        Date.parse(w.expiresAt) - Date.parse(w.issuedAt) === 5000
-      )
-    )
-      reason = 'EXPIRED';
-    else if (reject || !Object.hasOwn(types, w.type) || blocked(this.state(), w.type))
-      reason = 'INTERLOCK';
-    else if (w.type === 'OUTPUT_STOP') {
-      this.armed = false;
-      this.test = null;
     } else {
-      this.test = w.type;
-      this.until = this.g.now() + (w.type === 'BUZZER_TEST' ? 2000 : 1000);
+      apiClearSince = 0;
     }
-    const result = {
-      ...this.base(),
-      commandId: w.commandId,
-      reason,
-      status: reason === 'OK' ? 'APPLIED' : 'REJECTED',
-      outputs: this.state().outputs,
+
+    const danger = gasActive || apiActive;
+    if (!danger) muted = false;
+
+    const valveTutup = danger || valveManual;
+    const buzzerNyala = (danger && !muted) || (!danger && now < testUntil);
+
+    const frame = {
+      fw: 'demo-2.0',
+      id: store.deviceId,
+      gas,
+      gasBaseline,
+      gasDelta: gas - gasBaseline,
+      gasMargin: 150,
+      gasEnabled: true,
+      api,
+      flameThreshold: 1500,
+      flameEnabled: true,
+      warmup: false,
+      warmupLeft: 0,
+      adaGas: gasActive,
+      adaApi: apiActive,
+      bahaya: danger,
+      buzzerMuted: muted,
+      buzzerNyala,
+      valveTutup,
+      valveManual,
+      uptime: Math.floor((now - startedAt) / 1000),
+      rssi: -52,
+      ip: '127.0.0.1',
+      ssid: 'Demo Lokal',
+      cmdId: ackId,
+      cmdOk: ackOk,
     };
-    this.cache.set(w.commandId, result);
-    if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value);
-    return result;
+
+    const reply = store.ingest(frame);
+    if (reply && reply.cmd) nextCommand = reply;
   }
-  tick() {
-    const now = this.g.now();
-    if (this.test && now >= this.until) {
-      this.test = null;
-      this.sample();
-    }
-    for (const item of this.work.filter((i) => i.at <= now)) {
-      this.work.splice(this.work.indexOf(item), 1);
-      if (item.result) {
-        this.g.result(item.result);
-        continue;
-      }
-      this.nextReply = 'normal';
-      if (!this.connected || item.wire.targetLinkId !== this.linkId) continue;
-      const result = this.execute(item.wire, item.reply === 'reject');
-      if (item.reply === 'late') this.work.push({ at: now + 8000, result });
-      else if (item.reply !== 'timeout') this.g.result(result);
-      this.sample();
-    }
-    if (now >= this.next) this.sample();
+
+  function start() {
+    if (timer) return;
+    timer = setInterval(step, intervalMs);
+    timer.unref?.();
   }
+
+  function stop() {
+    if (timer) clearInterval(timer);
+    timer = null;
+  }
+
+  function setScenario(next) {
+    const now = store.now();
+    if (next && typeof next.gas === 'boolean') {
+      if (scenario.gas && !next.gas && gasActive && !gasClearSince) gasClearSince = now;
+      scenario.gas = next.gas;
+    }
+    if (next && typeof next.api === 'boolean') {
+      if (scenario.api && !next.api && apiActive && !apiClearSince) apiClearSince = now;
+      scenario.api = next.api;
+    }
+    store.emit();
+  }
+
+  function seedHistory() {
+    if (store.samples.length || store.events.length) return;
+    const end = store.now();
+    const start = end - 280_000;
+    for (let i = 0; i <= 140; i += 1) {
+      const t = start + i * 2000;
+      const noise = Math.round(Math.sin(i * 0.55) * 10 + Math.cos(i * 1.3) * 6);
+      store.samples.push({
+        t,
+        gas: 900 + noise,
+        api: 4095 - Math.round(Math.abs(noise) / 2),
+        gasDelta: noise,
+        gasBaseline: 900,
+        gasMargin: 150,
+        gasEnabled: true,
+        flameEnabled: true,
+        flameThreshold: 1500,
+        warmup: false,
+        bahaya: false,
+      });
+    }
+  }
+
+  seedHistory();
+  if (auto) start();
+
+  return { scenario, step, start, stop, setScenario };
 }
