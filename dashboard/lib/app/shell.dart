@@ -28,7 +28,7 @@ Widget box(Widget child, {Color color = panel, double pad = 20}) => Container(
     borderRadius: BorderRadius.circular(22),
     border: Border.all(color: white.withAlpha(15)),
   ),
-  child: child,
+  child: Material(type: MaterialType.transparency, child: child),
 );
 Widget col(List<Widget> children) => Column(
   crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,6 +161,8 @@ class Shell extends StatelessWidget {
               ? const PushSettings()
               : uri.queryParameters['tab'] == 'wifi'
               ? const WifiSettings()
+              : uri.queryParameters['tab'] == 'alarm'
+              ? const AlarmSettings()
               : Device(),
         _ => Monitor(),
       };
@@ -176,7 +178,7 @@ class Shell extends StatelessWidget {
                     gradient: RadialGradient(
                       center: Alignment(.45, -1),
                       radius: 1.25,
-                      colors: [Color(0xff1b3438), bg],
+                      colors: [Color(0xff163d4d), bg],
                     ),
                   ),
                   child: Align(
@@ -196,10 +198,17 @@ class Shell extends StatelessWidget {
                             col([
                               Row(
                                 children: [
+                                  if (phone &&
+                                      !widePhone &&
+                                      MediaQuery.sizeOf(context).width >=
+                                          355) ...[
+                                    const GuardMark(29),
+                                    const SizedBox(width: 7),
+                                  ],
                                   Expanded(
                                     child: txt(
                                       'LPG Guard',
-                                      size: phone ? 23 : 28,
+                                      size: phone ? 23 : 29,
                                       font: phone ? condensed : 'Inter',
                                       weight: FontWeight.w800,
                                     ),
@@ -296,6 +305,7 @@ class Shell extends StatelessWidget {
                                 child: page,
                               ),
                             gap,
+                            const Credits(),
                           ],
                         ),
                       ),
@@ -338,7 +348,7 @@ Widget _sourceTag() => Container(
 
 Widget _connection(BuildContext context, bool phone) {
   final color = store.stale ? warn : mint;
-  final location = "${store.data['location']} · ${store.data['deviceId']}";
+  final location = store.data['location'] as String;
   final link = TextButton.icon(
     onPressed: () => go('/perangkat'),
     style: TextButton.styleFrom(
@@ -346,7 +356,7 @@ Widget _connection(BuildContext context, bool phone) {
       minimumSize: const Size(48, 48),
       padding: EdgeInsets.symmetric(horizontal: phone ? 4 : 12),
     ),
-    icon: Icon(store.stale ? Icons.wifi_off : Icons.wifi, size: 17),
+    icon: store.stale ? const Icon(Icons.wifi_off, size: 17) : const LiveDot(),
     label: txt(
       store.linkLabel,
       size: phone ? 12 : 14,
@@ -368,7 +378,7 @@ Widget _connection(BuildContext context, bool phone) {
     );
   }
   return flow([
-    badge(location, Icons.pin_drop_outlined, white),
+    badge(location, Icons.home_outlined, white),
     link,
     note(store.ageLabel),
   ]);
@@ -448,22 +458,30 @@ class Nav extends StatelessWidget {
           ),
         ),
     ];
-    return Material(
-      color: const Color(0xff191e22),
-      child: rail
-          ? SizedBox(
-              width: 88,
-              child: ListView(
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 26),
-                    child: Icon(Icons.shield_outlined, size: 35, color: mint),
+    return Padding(
+      padding: rail
+          ? const EdgeInsets.fromLTRB(10, 12, 0, 12)
+          : const EdgeInsets.fromLTRB(12, 2, 12, 8),
+      child: Frost(
+        radius: rail ? 36 : 34,
+        child: Material(
+          color: Colors.transparent,
+          child: rail
+              ? SizedBox(
+                  width: 84,
+                  child: ListView(
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 26),
+                        child: Center(child: GuardMark(36)),
+                      ),
+                      ...items,
+                    ],
                   ),
-                  ...items,
-                ],
-              ),
-            )
-          : Row(children: items.map((i) => Expanded(child: i)).toList()),
+                )
+              : Row(children: items.map((i) => Expanded(child: i)).toList()),
+        ),
+      ),
     );
   }
 }
@@ -601,14 +619,14 @@ class _Login extends State<Login> {
                 col([
                   Row(
                     children: [
-                      const Icon(Icons.shield_outlined, color: mint, size: 36),
+                      const GuardMark(43),
                       const SizedBox(width: 10),
                       Expanded(
                         child: txt(
                           'LPG Guard',
                           size: 32,
-                          font: condensed,
-                          weight: FontWeight.w700,
+                          font: 'Inter',
+                          weight: FontWeight.w800,
                         ),
                       ),
                     ],
@@ -667,6 +685,8 @@ class _Login extends State<Login> {
                       'Demo lokal · operator / operator-demo\npemantau / pemantau-demo',
                     ),
                   ],
+                  gap,
+                  const Credits(),
                 ]),
               ),
             ),
