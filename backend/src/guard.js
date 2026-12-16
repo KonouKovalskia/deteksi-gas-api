@@ -564,6 +564,16 @@ export class Guard {
     if (this.latest?.status === 'PENDING' && this.now() >= Date.parse(this.latest.issuedAt) + 7000)
       this.finish(this.latest, 'TIMED_OUT', 'Tidak ada respons selama 7 detik');
   }
+  // One minute of verified channel samples for the dashboard sparklines.
+  traces() {
+    if (this.traceSample !== this.last || !this.traceData) {
+      this.traceSample = this.last;
+      this.traceData = this.samples('1m').map(p => [
+        Date.parse(p.at), p.value, p.flame, p.gap, p.flameGap,
+      ]);
+    }
+    return this.traceData;
+  }
   snapshot() {
     return {
       schemaVersion: 1,
@@ -574,6 +584,7 @@ export class Guard {
       online: this.online && this.age() < 15000,
       stale: this.age() >= 6000,
       telemetry: this.last,
+      traces: this.traces(),
       incident: this.active,
       command: this.latest,
       controls: Object.fromEntries(Object.keys(types).map((k) => [k, this.reason(k)])),
