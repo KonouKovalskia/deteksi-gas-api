@@ -14,10 +14,14 @@ const CMD_LABELS = {
 };
 const TABS = ['monitor', 'riwayat', 'perangkat', 'info'];
 const PALETTES = [
-  { id: 'segar', name: 'Segar' },
-  { id: 'senja', name: 'Senja' },
-  { id: 'samudra', name: 'Samudra' },
-  { id: 'lavender', name: 'Lavender' },
+  { id: 'segar', name: 'Segar', particles: ['#8deab4', '#a9d4ff', '#7edcff'] },
+  { id: 'senja', name: 'Senja', particles: ['#ffb454', '#ff8f9a', '#8f5bff'] },
+  { id: 'samudra', name: 'Samudra', particles: ['#63e0ea', '#8fc9ff', '#2b6bff'] },
+  { id: 'lavender', name: 'Lavender', particles: ['#c9a7ff', '#9fc0ff', '#ff86b8'] },
+  { id: 'matcha', name: 'Matcha', particles: ['#c2e86b', '#7fe0c0', '#ffd98a'] },
+  { id: 'neon', name: 'Neon', particles: ['#ff7ad9', '#7edbff', '#5b6cff'] },
+  { id: 'karamel', name: 'Karamel', particles: ['#f2b56b', '#d6b8ff', '#ff9b7a'] },
+  { id: 'es', name: 'Es', particles: ['#9fe8ff', '#b5d4ff', '#ffd98a'] },
 ];
 const GHOST_TEXT = {
   never: 'TUNGGU',
@@ -61,6 +65,12 @@ let palette = 'segar';
 let notifSeen = '';
 let lastHeroKind = null;
 let heroAnimTimer = null;
+const reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+let heroParticles = [];
+let heroParticleFrame = null;
+let heroCanvasSize = { w: 0, h: 0, dpr: 1 };
+let heroLastTs = 0;
+let heroVisible = false;
 
 const loginView = $('#login-view');
 const appView = $('#app-view');
@@ -198,6 +208,177 @@ function applyPalette(name, persist = true) {
     }
   }
   $$('[data-set-palette]').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.setPalette === valid));
+  if (heroVisible && reduceMotion.matches) drawHeroParticles(performance.now());
+}
+
+/* ---------- Animasi partikel hero ---------- */
+function paletteParticles() {
+  const found = PALETTES.find((p) => p.id === palette) || PALETTES[0];
+  return found.particles;
+}
+
+function hexToRgba(hex, alpha) {
+  let h = String(hex).replace('#', '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  const n = parseInt(h, 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function resizeHeroCanvas() {
+  const hero = $('#hero');
+  const canvas = $('#hero-canvas');
+  if (!hero || !canvas) return;
+  const rect = hero.getBoundingClientRect();
+  const w = Math.max(1, Math.round(rect.width));
+  const h = Math.max(1, Math.round(rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  heroCanvasSize = { w, h, dpr };
+  const target = Math.min(46, Math.max(18, Math.round((w * h) / 15000)));
+  while (heroParticles.length < target) {
+    heroParticles.push({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      vx: (Math.random() - 0.5) * 0.24,
+      vy: (Math.random() - 0.5) * 0.24,
+      r: 1 + Math.random() * 2.1,
+      ci: heroParticles.length % 3,
+      phase: Math.random() * Math.PI * 2,
+      depth: 0.5 + Math.random() * 0.8,
+    });
+  }
+  if (heroParticles.length > target) heroParticles.length = target;
+  for (const p of heroParticles) {
+    p.x = Math.min(Math.max(4, p.x), w - 4);
+    p.y = Math.min(Math.max(4, p.y), h - 4);
+  }
+}
+
+function drawHeroParticles(ts) {
+  heroParticleFrame = null;
+  const canvas = $('#hero-canvas');
+  if (!canvas || !heroVisible) return;
+  if (!heroCanvasSize.w || !heroCanvasSize.h) resizeHeroCanvas();
+  const { w, h, dpr } = heroCanvasSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const t = ts || performance.now();
+  const dt = Math.min(42, Math.max(8, t - (heroLastTs || t - 16)));
+  const kind = state ? statusKind() : 'never';
+  const danger = kind === 'danger';
+  const muted = kind === 'danger-muted';
+  const warmup = kind === 'warmup';
+  const offline = kind === 'offline' || kind === 'never';
+  const speed = offline ? 0.3 : danger ? 2.2 : muted ? 0.45 : warmup ? 0.85 : 0.62;
+  const baseColors = paletteParticles();
+  const colors = danger
+    ? ['#ff8f87', '#ffcb52', '#ff6a3d']
+    : muted
+      ? ['#ffcb52', '#ffb07a', '#ff8f87']
+      : baseColors;
+  const step = dt / 16;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  for (const p of heroParticles) {
+    p.phase += dt * 0.0013 * (danger ? 2.2 : 1);
+    if (danger) {
+      p.x += Math.cos(p.phase * 1.7 + p.ci) * 0.5 * speed * step;
+      p.y -= (0.6 + p.depth * 0.8) * speed * step;
+      if (p.y < -10) {
+        p.y = h + 10;
+        p.x = Math.random() * w;
+      }
+    } else if (muted) {
+      p.x += Math.sin(p.phase + p.ci) * 0.18 * step;
+      p.y -= 0.22 * speed * step;
+      if (p.y < -10) {
+        p.y = h + 10;
+        p.x = Math.random() * w;
+      }
+    } else if (warmup) {
+      p.x += Math.sin(p.phase * 0.9 + p.ci) * 0.4 * speed * step;
+      p.y -= 0.38 * speed * step;
+      if (p.y < -10) {
+        p.y = h + 10;
+        p.x = Math.random() * w;
+      }
+    } else {
+      p.x += (p.vx + Math.sin(p.phase * 0.6) * 0.14) * speed * 1.8 * step;
+      p.y += (p.vy + Math.cos(p.phase * 0.5) * 0.12) * speed * 1.8 * step;
+      if (p.x < -12) p.x = w + 12;
+      else if (p.x > w + 12) p.x = -12;
+      if (p.y < -12) p.y = h + 12;
+      else if (p.y > h + 12) p.y = -12;
+    }
+  }
+
+  const maxDist = w < 520 ? 84 : 116;
+  ctx.lineWidth = 1;
+  for (let i = 0; i < heroParticles.length; i += 1) {
+    const a = heroParticles[i];
+    for (let j = i + 1; j < heroParticles.length; j += 1) {
+      const b = heroParticles[j];
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < maxDist * maxDist) {
+        const alpha = (1 - Math.sqrt(d2) / maxDist) * (danger ? 0.34 : 0.2);
+        ctx.strokeStyle = hexToRgba(colors[a.ci % colors.length], alpha);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+  }
+
+  for (const p of heroParticles) {
+    const color = colors[p.ci % colors.length];
+    const pulse = 0.72 + Math.sin(p.phase * 2) * 0.28;
+    const alpha = offline ? 0.22 : danger ? 0.9 : 0.68;
+    ctx.fillStyle = hexToRgba(color, alpha * pulse * 0.2);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * 3.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = hexToRgba(color, alpha * pulse);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  heroLastTs = t;
+  if (!reduceMotion.matches) heroParticleFrame = requestAnimationFrame(drawHeroParticles);
+}
+
+function startHeroParticles() {
+  const canvas = $('#hero-canvas');
+  if (!canvas) return;
+  heroVisible = true;
+  resizeHeroCanvas();
+  if (heroParticleFrame) cancelAnimationFrame(heroParticleFrame);
+  heroParticleFrame = null;
+  heroLastTs = 0;
+  if (reduceMotion.matches) {
+    drawHeroParticles(performance.now());
+    return;
+  }
+  heroParticleFrame = requestAnimationFrame(drawHeroParticles);
+}
+
+function stopHeroParticles() {
+  heroVisible = false;
+  if (heroParticleFrame) cancelAnimationFrame(heroParticleFrame);
+  heroParticleFrame = null;
+}
+
+function burstHeroParticles() {
+  if (!heroCanvasSize.w) return;
+  for (const p of heroParticles) {
+    p.x = Math.random() * heroCanvasSize.w;
+    p.y = heroCanvasSize.h + Math.random() * 70;
+  }
 }
 
 function ensureAudio() {
@@ -446,6 +627,7 @@ function showLogin() {
     clearInterval(browserAlarmTimer);
     browserAlarmTimer = null;
   }
+  stopHeroParticles();
   closeSheet();
   appView.hidden = true;
   loginView.hidden = false;
@@ -478,7 +660,10 @@ async function enterApp() {
   openStream();
   switchTab('monitor');
   renderAll();
-  requestAnimationFrame(() => positionDockGlider(true));
+  requestAnimationFrame(() => {
+    positionDockGlider(true);
+    startHeroParticles();
+  });
   if (!clockTimer) clockTimer = setInterval(updateAges, 1000);
 }
 
@@ -792,6 +977,7 @@ function renderHero() {
       hero.classList.add('state-enter');
       clearTimeout(heroAnimTimer);
       heroAnimTimer = setTimeout(() => hero.classList.remove('state-enter'), 760);
+      if (kind === 'danger') burstHeroParticles();
     }
   }
 
@@ -2411,6 +2597,10 @@ window.addEventListener('resize', () => {
   if (resizeTimer) clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     positionDockGlider(true);
+    if (heroVisible) {
+      resizeHeroCanvas();
+      if (reduceMotion.matches) drawHeroParticles(performance.now());
+    }
     if (activeTab === 'monitor' && state) renderChart();
   }, 120);
 });
