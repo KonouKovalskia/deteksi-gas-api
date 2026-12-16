@@ -94,3 +94,13 @@ test('Detector rejects legacy acknowledgement, inconsistent flags, controls and 
   assert.match(g.snapshot().controls.ALARM_RESET, /Kapabilitas belum diverifikasi/);
   assert.match(g.snapshot().controls.VALVE_CLOSE, /Kapabilitas belum diverifikasi/);
 });
+
+test('Detector traces show valid samples only and preserve channel gaps', t => {
+  const { g, post } = lab(t);
+  post(normal);
+  post({ ...normal, gasHealth: 'unknown', flameHealth: 'fault', api: 4095 });
+  const traces = g.snapshot().traces;
+  assert.equal(traces.length, 2);
+  assert.deepEqual(traces[0].slice(1), [normal.gas, normal.api, true, true]);
+  assert.deepEqual(traces[1].slice(1), [null, null, true, true]);
+});
