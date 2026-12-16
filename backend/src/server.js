@@ -95,14 +95,16 @@ export async function createApp({
   const g = new Guard({ sim, file, location: env.LOCATION, now, telegram: !!(c.token && c.chat),
     email: !!(c.emailKey && c.emailFrom && c.emailTo) });
   const prefix = sim ? 'SIM_' : 'LIVE_';
-  const operator = env[prefix + 'OPERATOR_PASSWORD'] || (sim && !secure ? 'operator-demo' : null);
+  const operator = env[prefix + 'OPERATOR_PASSWORD'] || (!sim ? env.PASSWORD_ADMIN : null) ||
+    (sim && !secure ? 'operator-demo' : null);
   const viewer = env[prefix + 'VIEWER_PASSWORD'] || (sim && !secure ? 'pemantau-demo' : null);
   const viewerOptional = !sim && !!env.KUNCI_ALAT;
   check(
     operator &&
       (viewer || viewerOptional) &&
       operator !== viewer &&
-      ((sim && !secure) || [operator, viewer].every((p) => !p || p.length >= 12)),
+      ((sim && !secure) || [operator, viewer].every((p) => !p || p.length >= 12)) &&
+      (!secure || [operator, viewer].every((p) => !['operator-demo', 'pemantau-demo'].includes(p))),
     500,
     'Konfigurasi akun diperlukan',
   );
@@ -459,8 +461,11 @@ export async function start() {
   if (env.KUNCI_ALAT) {
     env.MODE ||= 'live';
     env.ORIGIN ||= env.RENDER_EXTERNAL_URL;
-    env.LIVE_OPERATOR_PASSWORD ||= 'operator-demo';
-    env.LIVE_VIEWER_PASSWORD ||= 'pemantau-demo';
+    // Legacy PASSWORD_ADMIN is resolved by createApp; demo credentials stay local.
+    if (env.RENDER !== 'true' && !env.ORIGIN?.startsWith('https://')) {
+      env.LIVE_OPERATOR_PASSWORD ||= env.PASSWORD_ADMIN || 'operator-demo';
+      env.LIVE_VIEWER_PASSWORD ||= 'pemantau-demo';
+    }
   }
   const neon = env.RENDER === 'true' && env.MODE === 'live' && env.DATABASE_URL;
   if (demo && process.env.RENDER === 'true') throw new Error('Demo lokal tidak tersedia di Render');
