@@ -64,7 +64,7 @@ Catatan:
 
 ## 5. Perilaku buzzer, alarm, dan katup
 
-- Buzzer bahaya: *tititititi* cepat (gas 80 ms nyala/jeda, 2200 Hz; api 55 ms, 3200 Hz). Tes buzzer dari dashboard: pola gas 1,5 detik.
+- Buzzer bahaya: gas = *tititititi* cepat (80 ms nyala/jeda, 2200 Hz); api = *tiiitt tiiitt* panjang (650 ms nyala, 350 ms jeda, 3200 Hz). Tes buzzer dari dashboard: pola gas 1,5 detik.
 - Saat menyala: pemanasan sensor gas 60 detik (baseline diambil dari NVS bila ada, atau dihitung & disimpan saat udara bersih).
 - Bahaya → status merah, buzzer berbunyi, katup menutup, kirim data langsung.
 - **Matikan Buzzer** → suara berhenti, status tetap merah. Tidak mengunci; begitu gas/api hilang (setelah jeda aman 3 detik gas / 1 detik api), alarm pulih otomatis dan kejadian baru akan berbunyi lagi.
@@ -87,7 +87,7 @@ Log juga menampilkan `Gas`, `naik`, `Api`, status WiFi, status buzzer/katup, ser
 
 | Gejala | Penyebab & solusi |
 | --- | --- |
-| Buzzer bunyi terus padahal tidak ada gas | Pastikan firmware v2.1 ter-upload. Jika sensor api dicopot, `PAKAI_SENSOR_API` harus `false`. |
+| Buzzer bunyi terus padahal tidak ada gas | Pastikan firmware v2.2 ter-upload. Jika sensor api dicopot, `PAKAI_SENSOR_API` harus `false`. |
 | Buzzer tidak bunyi saat tes | Cek `BUZZER_PASSIVE`, `BUZZER_ACTIVE_LOW`, kabel GPIO 25, dan polaritas buzzer. |
 | Relay terbalik | Ubah `RELAY_ACTIVE_LOW`. |
 | Gas terlalu sensitif / kurang sensitif | Ubah `GAS_MARGIN` (naikkan = kurang sensitif), lalu upload & kalibrasi ulang baseline di udara bersih. |

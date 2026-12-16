@@ -57,11 +57,13 @@ const unsigned long FLAME_CLEAR_MS  = 1000;
 const unsigned long KIRIM_MS        = 1000;
 const unsigned long TEST_BUZZER_MS  = 1500;
 
-// Pola bunyi "titititititi"
+// Pola bunyi: gas = tititititi cepat, api = tiiitt tiiitt panjang
 const int BUZZER_FREQ      = 2200;
 const int FLAME_FREQ       = 3200;
-const int GAS_BEEP_MS      = 80;
-const int FLAME_BEEP_MS    = 55;
+const int GAS_BEEP_ON_MS   = 80;
+const int GAS_BEEP_OFF_MS  = 80;
+const int FLAME_BEEP_ON_MS = 650;
+const int FLAME_BEEP_OFF_MS = 350;
 
 // Mode setup Wi-Fi
 const char* AP_NAMA                = "LPG-Guard-Setup";
@@ -69,7 +71,7 @@ const unsigned long WIFI_BOOT_TIMEOUT_MS  = 25000;
 const unsigned long WIFI_DOWN_SETUP_MS    = 60000;
 const unsigned long SETUP_TIMEOUT_MS      = 300000;
 
-const char FIRMWARE[] = "2.1.0";
+const char FIRMWARE[] = "2.2.0";
 
 extern const char ROOT_CA[];
 
@@ -134,8 +136,10 @@ uint32_t baselineTersimpan = 0;
 
 volatile bool modeSetup = false;
 volatile bool mintaSetup = false;
-bool setupTertunda = false;
-unsigned long setupMintaPada = 0;
+volatile bool setupSetelahAck = false;
+volatile uint32_t ackYangDitunggu = 0;
+volatile bool ackSudahTerkirim = false;
+unsigned long setupMintaSejak = 0;
 int kodeHttpTerakhir = 0;
 
 WebServer webServer(80);
@@ -299,12 +303,7 @@ void jalankanPerintahServer() {
       }
       break;
     case CMD_WIFI_SETUP:
-      if (bahaya) {
-        ok = false;
-      } else {
-        setupTertunda = true;
-        setupMintaPada = millis() + 1500;
-      }
+      ok = !bahaya;
       break;
     default:
       ok = false;
@@ -312,6 +311,12 @@ void jalankanPerintahServer() {
   }
   ackId = p.id;
   ackOk = ok;
+  if (p.cmd == CMD_WIFI_SETUP && ok) {
+    setupSetelahAck = true;
+    ackYangDitunggu = ackId;
+    ackSudahTerkirim = false;
+    setupMintaSejak = millis();
+  }
   Serial.printf(">> Perintah #%lu (%s): %s\n", (unsigned long)p.id, namaPerintah(p.cmd), ok ? "OK" : "DITOLAK");
 }
 
@@ -428,15 +433,15 @@ void kendalikanKeluaran() {
   if (bahaya && !buzzerMuted) {
     nyala = true;
     if (apiAktif) {
-      bool on = (millis() % (FLAME_BEEP_MS * 2)) < FLAME_BEEP_MS;
+      bool on = (millis() % (FLAME_BEEP_ON_MS + FLAME_BEEP_OFF_MS)) < FLAME_BEEP_ON_MS;
       buzzerSet(on ? FLAME_FREQ : 0);
     } else {
-      bool on = (millis() % (GAS_BEEP_MS * 2)) < GAS_BEEP_MS;
+      bool on = (millis() % (GAS_BEEP_ON_MS + GAS_BEEP_OFF_MS)) < GAS_BEEP_ON_MS;
       buzzerSet(on ? BUZZER_FREQ : 0);
     }
   } else if (!bahaya && testUntil && (long)(millis() - testUntil) < 0) {
     nyala = true;
-    bool on = (millis() % (GAS_BEEP_MS * 2)) < GAS_BEEP_MS;
+    bool on = (millis() % (GAS_BEEP_ON_MS + GAS_BEEP_OFF_MS)) < GAS_BEEP_ON_MS;
     buzzerSet(on ? BUZZER_FREQ : 0);
   } else {
     if (testUntil && (long)(millis() - testUntil) >= 0) testUntil = 0;
@@ -700,6 +705,10 @@ void tugasJaringan(void* param) {
     lastSent = millis();
     if (ok) {
       authFailures = 0;
+      if (ackYangDitunggu != 0 && d.cmdId == ackYangDitunggu && d.cmdOk) {
+        ackSudahTerkirim = true;
+        ackYangDitunggu = 0;
+      }
       last = d;
       hasLast = true;
     } else {
@@ -934,9 +943,13 @@ void loop() {
   kendalikanKeluaran();
   cetakStatus();
 
-  if (setupTertunda && (long)(millis() - setupMintaPada) >= 0) {
-    setupTertunda = false;
-    if (!bahaya) masukModeSetup();
+  if (setupSetelahAck) {
+    if (ackSudahTerkirim || millis() - setupMintaSejak > 6000) {
+      setupSetelahAck = false;
+      ackSudahTerkirim = false;
+      ackYangDitunggu = 0;
+      if (!bahaya) masukModeSetup();
+    }
   }
   if (mintaSetup) {
     if (!bahaya) {

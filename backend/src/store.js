@@ -156,6 +156,7 @@ export class Store {
     this.dangerSince = null;
     this.incidents = [];
     this.nextIncidentId = 1;
+    this.lastActor = null;
     this.listeners = new Set();
     this.nextEventId = 1;
     this.nextCmdId = Math.max(Math.floor(now() / 1000), 1);
@@ -291,9 +292,16 @@ export class Store {
         'device',
         'info',
         'Mode atur Wi-Fi diminta',
-        'ESP32 membuka hotspot LPG-Guard-Setup. Sambungkan HP lalu buka http://192.168.4.1.',
+        `Oleh ${p.by}. ESP32 membuka hotspot LPG-Guard-Setup; sambungkan HP lalu buka http://192.168.4.1.`,
       );
+    } else if (['mute', 'unmute', 'valve_close', 'valve_open'].includes(p.cmd)) {
+      this.lastActor = { cmd: p.cmd, by: p.by };
     }
+  }
+
+  actorText(cmd) {
+    if (!this.lastActor || this.lastActor.cmd !== cmd) return '';
+    return ` (oleh ${this.lastActor.by} melalui dashboard)`;
   }
 
   activeIncident() {
@@ -377,10 +385,15 @@ export class Store {
           'control',
           'warn',
           'Buzzer dimatikan',
-          'Suara dibisukan. Status bahaya tetap aktif sampai sensor kembali normal.',
+          `Suara dibisukan${this.actorText('mute')}. Status bahaya tetap aktif sampai sensor kembali normal.`,
         );
       } else {
-        this.log('control', 'info', 'Buzzer dinyalakan lagi', 'Buzzer akan berbunyi selama bahaya masih terdeteksi.');
+        this.log(
+          'control',
+          'info',
+          'Buzzer dinyalakan lagi',
+          `Buzzer akan berbunyi selama bahaya masih terdeteksi${this.actorText('unmute')}.`,
+        );
       }
     }
 
@@ -389,12 +402,12 @@ export class Store {
         if (f.bahaya && !f.valveManual) {
           this.log('control', 'warn', 'Katup ditutup otomatis', 'Karena gas atau api terdeteksi.');
         } else {
-          this.log('control', 'info', 'Katup ditutup manual', 'Melalui panel kendali.');
+          this.log('control', 'info', 'Katup ditutup manual', `Ditutup manual${this.actorText('valve_close')}.`);
         }
       } else if (base.bahaya && !f.bahaya) {
         this.log('control', 'ok', 'Katup dibuka otomatis', 'Kondisi sudah aman.');
       } else {
-        this.log('control', 'info', 'Katup dibuka', 'Melalui panel kendali.');
+        this.log('control', 'info', 'Katup dibuka', `Dibuka lewat panel kendali${this.actorText('valve_open')}.`);
       }
     }
 
@@ -438,6 +451,7 @@ export class Store {
 
     const base = rebooted ? null : prev;
     this.logTransitions(base, f, now);
+    this.lastActor = null;
 
     this.latest = { ...f, receivedAt: iso(now) };
     this.lastSeen = now;

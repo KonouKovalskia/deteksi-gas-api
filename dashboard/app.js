@@ -13,6 +13,20 @@ const CMD_LABELS = {
   wifi_setup: 'Mode atur Wi-Fi',
 };
 const TABS = ['monitor', 'riwayat', 'perangkat', 'info'];
+const PALETTES = [
+  { id: 'segar', name: 'Segar' },
+  { id: 'senja', name: 'Senja' },
+  { id: 'samudra', name: 'Samudra' },
+  { id: 'lavender', name: 'Lavender' },
+];
+const GHOST_TEXT = {
+  never: 'TUNGGU',
+  offline: 'PUTUS',
+  warmup: 'PANAS',
+  safe: 'AMAN',
+  danger: 'BAHAYA',
+  'danger-muted': 'BAHAYA',
+};
 
 let meta = null;
 let session = null;
@@ -43,6 +57,10 @@ let lastFocused = null;
 let soundEnabled = false;
 let audioCtx = null;
 let browserAlarmTimer = null;
+let palette = 'segar';
+let notifSeen = '';
+let lastHeroKind = null;
+let heroAnimTimer = null;
 
 const loginView = $('#login-view');
 const appView = $('#app-view');
@@ -149,7 +167,7 @@ function toast(message, type = 'info', duration = 0) {
   setTimeout(() => el.remove(), ms);
 }
 
-/* ---------- Tema & suara ---------- */
+/* ---------- Tema, palet & suara ---------- */
 function currentTheme() {
   return document.documentElement.classList.contains('theme-day') ? 'day' : 'night';
 }
@@ -168,6 +186,20 @@ function applyTheme(mode) {
   $$('[data-set-theme]').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.setTheme === mode));
 }
 
+function applyPalette(name, persist = true) {
+  const valid = PALETTES.some((p) => p.id === name) ? name : 'segar';
+  palette = valid;
+  document.documentElement.dataset.palette = valid;
+  if (persist) {
+    try {
+      localStorage.setItem('lpg.palette', valid);
+    } catch {
+      // abaikan
+    }
+  }
+  $$('[data-set-palette]').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.setPalette === valid));
+}
+
 function ensureAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
@@ -176,26 +208,34 @@ function ensureAudio() {
   return audioCtx;
 }
 
-function playChirp(durationMs = 870, freq = 2200) {
+function playPattern(durationMs, { on = 80, off = 80, freq = 2200, peak = 0.07 } = {}) {
   const ctx = ensureAudio();
   if (!ctx) return;
-  const on = 0.08;
-  const off = 0.075;
   const start = ctx.currentTime + 0.03;
-  const cycles = Math.max(1, Math.floor(durationMs / ((on + off) * 1000)));
+  const period = (on + off) / 1000;
+  const cycles = Math.max(1, Math.floor(durationMs / ((on + off))));
   for (let i = 0; i < cycles; i += 1) {
-    const t = start + i * (on + off);
+    const t = start + i * period;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'square';
     osc.frequency.value = freq;
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.07, t + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + on);
+    gain.gain.exponentialRampToValueAtTime(peak, t + 0.008);
+    gain.gain.setValueAtTime(peak, t + on / 1000 - 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + on / 1000);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + on + 0.012);
+    osc.stop(t + on / 1000 + 0.012);
+  }
+}
+
+function playAlarmPattern(apiActive) {
+  if (apiActive) {
+    playPattern(1000, { on: 650, off: 350, freq: 3200, peak: 0.06 });
+  } else {
+    playPattern(870, { on: 80, off: 80, freq: 2200, peak: 0.07 });
   }
 }
 
@@ -203,7 +243,7 @@ function updateBrowserAlarm() {
   const t = state?.telemetry;
   const active = Boolean(soundEnabled && session && t && state.device?.online && t.bahaya && !t.buzzerMuted);
   if (active && !browserAlarmTimer) {
-    playChirp(870);
+    playAlarmPattern(Boolean(t.adaApi));
     browserAlarmTimer = setInterval(() => {
       const cur = state?.telemetry;
       const still = Boolean(soundEnabled && cur && state.device?.online && cur.bahaya && !cur.buzzerMuted);
@@ -212,7 +252,7 @@ function updateBrowserAlarm() {
         browserAlarmTimer = null;
         return;
       }
-      playChirp(870);
+      playAlarmPattern(Boolean(cur.adaApi));
     }, 1000);
   } else if (!active && browserAlarmTimer) {
     clearInterval(browserAlarmTimer);
@@ -227,14 +267,87 @@ function setSound(on, playTest = false) {
   } catch {
     // abaikan
   }
-  $$('[data-sound-toggle]').forEach((btn) => {
-    btn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
-    btn.classList.toggle('is-on', soundEnabled);
-  });
   const infoSwitch = $('#sound-toggle-info');
   if (infoSwitch) infoSwitch.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
-  if (soundEnabled && playTest) playChirp(630);
+  if (soundEnabled && playTest) playPattern(630, { on: 80, off: 80, freq: 2200 });
   updateBrowserAlarm();
+}
+
+/* ---------- Notifikasi ---------- */
+function latestEventKey() {
+  const ev = state?.events?.[0];
+  return ev ? `${ev.id}|${ev.at}` : '';
+}
+
+function renderNotifBadge() {
+  const unread = Boolean(latestEventKey() && latestEventKey() !== notifSeen);
+  $$('.notif-dot').forEach((dot) => {
+    dot.hidden = !unread;
+  });
+  $$('[data-notif-toggle]').forEach((btn) => {
+    btn.title = unread ? 'Notifikasi (ada update baru)' : 'Notifikasi';
+  });
+}
+
+function openNotifications() {
+  const key = latestEventKey();
+  if (key && key !== notifSeen) {
+    notifSeen = key;
+    try {
+      localStorage.setItem('lpg.notifSeen', key);
+    } catch {
+      // abaikan
+    }
+  }
+  renderNotifBadge();
+  openSheet('notifications');
+}
+
+async function shareStatus() {
+  const t = state?.telemetry;
+  const kind = statusKind();
+  const location = state?.device?.location || 'Rumah Idaman';
+  const statusLabel =
+    kind === 'safe' ? 'AMAN' :
+    kind === 'danger' || kind === 'danger-muted' ? 'BAHAYA' :
+    kind === 'warmup' ? 'PEMANASAN' : 'TERPUTUS';
+  let detail = '';
+  if (kind === 'danger' || kind === 'danger-muted') {
+    detail = `${causePhrase(t)}${t.buzzerMuted ? ' (buzzer dimatikan)' : ' (buzzer berbunyi)'}`;
+  } else if (kind === 'safe') {
+    detail = t.valveManual ? 'Katup ditutup manual' : 'Tidak ada gas atau api, sistem siap';
+  } else if (kind === 'warmup') {
+    detail = `Sensor gas pemanasan, sisa ${Math.max(0, t.warmupLeft || 0)} detik`;
+  } else {
+    detail = 'Perangkat tidak mengirim data';
+  }
+  const text = `LPG Guard · ${location}\nStatus: ${statusLabel} — ${detail}\n${formatDateTime(state?.time || new Date().toISOString())}`;
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'Status LPG Guard', text });
+      return;
+    }
+  } catch {
+    // fallback ke salin
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Status disalin ke clipboard.', 'success');
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    try {
+      document.execCommand('copy');
+      toast('Status disalin ke clipboard.', 'success');
+    } catch {
+      toast('Tidak dapat membagikan status di browser ini.', 'error');
+    }
+    area.remove();
+  }
 }
 
 /* ---------- API ---------- */
@@ -288,6 +401,7 @@ function showLogin() {
   linkDown = false;
   pendingCommand = null;
   actionBusy = false;
+  lastHeroKind = null;
   if (eventSource) {
     eventSource.close();
     eventSource = null;
@@ -328,6 +442,7 @@ async function enterApp() {
   openStream();
   switchTab('monitor');
   renderAll();
+  requestAnimationFrame(() => positionDockGlider(true));
   if (!clockTimer) clockTimer = setInterval(updateAges, 1000);
 }
 
@@ -527,6 +642,7 @@ function renderConnection() {
 function renderHero() {
   const hero = $('#hero');
   const kind = statusKind();
+  const kindChanged = lastHeroKind !== kind;
   hero.dataset.state = kind;
 
   const t = state.telemetry;
@@ -580,7 +696,7 @@ function renderHero() {
     if (t.buzzerMuted) {
       desc = `${phrase}! Buzzer sudah dimatikan, tetapi status bahaya tetap aktif sampai gas dan api hilang.`;
       pillIcon = 'i-bell-off';
-      pillText = role === 'operator' ? 'Buzzer dimatikan · bahaya masih aktif' : 'Buzzer dimatikan · hanya operator dapat mengontrol';
+      pillText = role === 'operator' ? 'Buzzer dibisukan · bahaya masih aktif' : 'Buzzer dibisukan · khusus operator';
       if (role === 'operator') {
         action = !busy
           ? { label: 'Nyalakan Buzzer', cmd: 'unmute', icon: 'i-bell', cls: 'btn-glass' }
@@ -589,7 +705,7 @@ function renderHero() {
     } else {
       desc = `${phrase}! Buzzer berbunyi dan katup gas menutup otomatis.`;
       pillIcon = 'i-bell';
-      pillText = role === 'operator' ? 'Buzzer berbunyi · katup tertutup' : 'Buzzer berbunyi · hanya operator dapat mengontrol';
+      pillText = role === 'operator' ? 'Buzzer berbunyi · tekan Matikan Buzzer' : 'Buzzer berbunyi · khusus operator';
       if (role === 'operator') {
         action = !busy
           ? { label: 'Matikan Buzzer', cmd: 'mute', icon: 'i-bell-off', cls: 'btn-accent' }
@@ -604,20 +720,15 @@ function renderHero() {
     pillText = `Pemanasan sensor gas · ${left} dtk`;
   } else {
     title = 'AMAN';
-    if (!t.gasEnabled && !t.flameEnabled) {
-      desc = 'Tidak ada sensor yang aktif di firmware.';
-    } else {
-      desc = 'Tidak ada gas atau api terdeteksi.';
-      if (!t.gasEnabled) desc += ' Sensor gas dinonaktifkan.';
-      if (!t.flameEnabled) desc += ' Sensor api belum terpasang.';
-      if (t.valveManual) desc += ' Katup gas ditutup manual.';
-    }
+    desc = '';
     pillIcon = 'i-check';
-    pillText = t.valveManual ? 'Aman · katup ditutup manual' : 'Tidak ada gas atau api · sistem siap';
+    pillText = t.valveManual ? 'Zona aman · katup ditutup manual' : 'Zona aman · LPG Guard berjaga';
   }
 
   $('#hero-title').textContent = title;
-  $('#hero-desc').textContent = desc;
+  const descEl = $('#hero-desc');
+  descEl.textContent = desc;
+  descEl.hidden = !desc;
   setIcon('#hero-pill-ico', pillIcon);
   $('#hero-pill-text').textContent = pillText;
 
@@ -632,6 +743,20 @@ function renderHero() {
   } else {
     actionBtn.hidden = true;
     actionBtn.dataset.cmd = '';
+  }
+
+  if (kindChanged) {
+    const first = lastHeroKind === null;
+    lastHeroKind = kind;
+    const ghost = $('#hero-ghost');
+    if (ghost) ghost.textContent = GHOST_TEXT[kind] || 'AMAN';
+    if (!first) {
+      hero.classList.remove('state-enter');
+      void hero.offsetWidth;
+      hero.classList.add('state-enter');
+      clearTimeout(heroAnimTimer);
+      heroAnimTimer = setTimeout(() => hero.classList.remove('state-enter'), 760);
+    }
   }
 
   updateAges();
@@ -776,34 +901,6 @@ function renderSummary() {
     if (!t.flameEnabled) setTile('tile-api', 'OFF', 'Belum terpasang', 'neutral');
     else setTile('tile-api', String(t.api), online ? `Batas < ${t.flameThreshold}` : 'Data terakhir', online ? (t.adaApi ? 'danger' : 'ok') : 'stale');
   }
-
-  const summary = state.summary || { todayIncidents: 0, todayMuted: 0 };
-  $('#summary-foot-left').textContent = t
-    ? `Hari ini: ${summary.todayIncidents} insiden · ${summary.todayMuted}× buzzer dimatikan`
-    : 'Belum ada kejadian hari ini';
-
-  const cta = $('#summary-cta');
-  let label = 'Panduan koneksi';
-  let action = 'wifi_guide';
-  let disabled = false;
-  if (t && online) {
-    if (kind === 'danger') {
-      label = 'Matikan Buzzer';
-      action = 'mute';
-      disabled = !isOperator() || busy;
-    } else if (kind === 'danger-muted') {
-      label = 'Nyalakan Buzzer';
-      action = 'unmute';
-      disabled = !isOperator() || busy;
-    } else {
-      label = 'Tes buzzer';
-      action = 'test';
-      disabled = !isOperator() || busy || t.bahaya;
-    }
-  }
-  cta.textContent = label;
-  cta.dataset.action = action;
-  cta.disabled = disabled;
 }
 
 /* ---------- Render: sensors ---------- */
@@ -1575,6 +1672,7 @@ function renderAll() {
   renderHistory();
   renderDevice();
   renderInfoPage();
+  renderNotifBadge();
   if (activeTab === 'monitor') renderChart();
   updateAges();
 }
@@ -1731,7 +1829,7 @@ function quickActions() {
     label: 'Tes buzzer',
     icon: 'i-bell',
     tone: 'tone-sky',
-    sub: !online ? 'Perangkat terputus' : t?.bahaya ? 'Tidak tersedia saat bahaya' : 'Bunyi tititititi 1,5 detik',
+    sub: !online ? 'Perangkat terputus' : t?.bahaya ? 'Tidak tersedia saat bahaya' : 'Bunyi tititititi cepat 1,5 detik',
     disabled: !(op && online && t && !busy && !t.bahaya),
   });
 
@@ -1781,17 +1879,29 @@ function renderSheet() {
         : 'data-sheet-action="wifi"';
       html += `<button type="button" class="sheet-action" ${attrs} ${a.disabled ? 'disabled' : ''}><span class="shortcut-ico ${a.tone}"><svg><use href="#${a.icon}"/></svg></span><span class="sheet-action-text"><strong>${esc(a.label)}</strong><small>${esc(a.sub)}</small></span></button>`;
     }
+    const dots = PALETTES.map((p) => `<button type="button" class="palette-dot ${p.id === palette ? 'is-active' : ''}" data-set-palette="${p.id}" aria-label="Palet ${p.name}" title="${p.name}"><span class="swatch-${p.id}"></span></button>`).join('');
+    html += `<div class="sheet-palette"><span class="control-label">Palet warna</span><div class="palette-dots">${dots}</div></div>`;
     html += `<p class="sheet-note">${esc(note)}</p>`;
   } else if (sheetKind === 'wifi') {
     html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Ganti Wi-Fi ESP32?</h2><p class="sheet-sub">ESP32 akan offline sementara lalu membuka hotspot pengaturan.</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
     html += `<ol class="sheet-steps">
       <li><span class="step-num">1</span><div>Setelah dikonfirmasi, ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span> (tanpa sandi) selama 5 menit.</div></li>
       <li><span class="step-num">2</span><div>Sambungkan HP ke hotspot itu, lalu buka <span class="code-inline">http://192.168.4.1</span>.</div></li>
-      <li><span class="step-num">3</span><div>Pilih Wi-Fi rumah (2,4 GHz), masukkan sandi dan <span class="code-inline">KUNCI_ALAT</span> dari Render, lalu simpan.</div></li>
-      <li><span class="step-num">4</span><div>ESP32 restart otomatis dan kembali online di dashboard.</div></li>
+      <li><span class="step-num">3</span><div>Pilih Wi-Fi rumah (2,4 GHz) <strong>atau hotspot laptop 2,4 GHz</strong>, masukkan sandi, dan tempel <span class="code-inline">KUNCI_ALAT</span> dari Render.</div></li>
+      <li><span class="step-num">4</span><div>Untuk server lokal isi alamat <span class="code-inline">http://IP-LAPTOP:8787</span>; untuk Render biarkan <span class="code-inline">https://lpg-guard.onrender.com</span>. Lalu simpan.</div></li>
+      <li><span class="step-num">5</span><div>ESP32 restart otomatis dan kembali online di dashboard.</div></li>
     </ol>
-    <p class="sheet-note">Mode ini tidak bisa dibuka saat bahaya aktif. Jika Wi-Fi gagal, ESP32 otomatis membuka hotspot lagi saat dinyalakan.</p>
+    <p class="sheet-note">Tidak bisa dibuka saat bahaya aktif. Jika Wi-Fi gagal, ESP32 otomatis membuka hotspot lagi saat dinyalakan atau setelah kunci ditolak server.</p>
     <div class="sheet-buttons"><button type="button" class="btn btn-ghost" data-sheet-close>Batal</button><button type="button" class="btn btn-accent" data-sheet-action="confirm_wifi">Mulai mode setup</button></div>`;
+  } else if (sheetKind === 'notifications') {
+    const events = (state?.events || []).slice(0, 14);
+    html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Notifikasi</h2><p class="sheet-sub">Update terbaru dari rumah &amp; perangkat.</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
+    if (!events.length) {
+      html += `<div class="empty-state"><span class="eyebrow-ico tone-sky"><svg><use href="#i-bell"/></svg></span><strong>Belum ada notifikasi</strong><span>Kejadian penting seperti alarm, buzzer dimatikan, dan perubahan katup akan muncul di sini.</span></div>`;
+    } else {
+      html += `<div class="sheet-notif-list">${events.map((ev) => `<div class="sheet-notif-item"><span class="event-ico tone-${eventTone(ev.level)}"><svg><use href="#${eventIcon(ev)}"/></svg></span><div><div class="event-title">${esc(ev.title)}</div>${ev.detail ? `<p class="event-detail">${esc(ev.detail)}</p>` : ''}</div><time class="event-time" datetime="${esc(ev.at)}">${esc(formatTime(ev.at))}</time></div>`).join('')}</div>`;
+    }
+    html += `<div class="sheet-buttons"><button type="button" class="btn btn-ghost" data-sheet-action="share"><svg><use href="#i-share"/></svg><span>Bagikan status</span></button><button type="button" class="btn btn-accent" data-sheet-action="history">Semua riwayat</button></div>`;
   } else if (sheetKind === 'incident') {
     const inc = (state?.incidents || []).find((i) => i.id === sheetPayload);
     if (!inc) {
@@ -1847,10 +1957,45 @@ function handleSheetClick(event) {
   } else if (action === 'confirm_wifi') {
     closeSheet();
     sendCommand('wifi_setup', 'Mode atur Wi-Fi');
+  } else if (action === 'share') {
+    closeSheet();
+    shareStatus();
+  } else if (action === 'history') {
+    closeSheet();
+    historyView = 'events';
+    switchTab('riwayat');
   }
 }
 
 /* ---------- Navigasi ---------- */
+function positionDockGlider(immediate = false) {
+  const dock = $('#dock');
+  const glider = $('#dock-glider');
+  if (!dock || !glider) return;
+  if (!dock.offsetWidth) {
+    glider.classList.remove('is-ready');
+    return;
+  }
+  const active = dock.querySelector('.dock-item.is-active');
+  if (!active) return;
+  const w = active.offsetWidth;
+  const h = active.offsetHeight;
+  const size = Math.min(52, w, h);
+  const x = active.offsetLeft + (w - size) / 2;
+  const y = active.offsetTop + (h - size) / 2;
+  if (immediate) glider.style.transition = 'none';
+  glider.style.width = `${size}px`;
+  glider.style.height = `${size}px`;
+  glider.style.transform = `translate(${x}px, ${y}px)`;
+  if (immediate) {
+    void glider.offsetWidth;
+    glider.style.transition = '';
+    requestAnimationFrame(() => glider.classList.add('is-ready'));
+  } else {
+    glider.classList.add('is-ready');
+  }
+}
+
 function switchTab(tab) {
   if (!TABS.includes(tab)) return;
   activeTab = tab;
@@ -1860,6 +2005,7 @@ function switchTab(tab) {
     page.hidden = !on;
     page.classList.toggle('is-active', on);
   });
+  requestAnimationFrame(() => positionDockGlider());
   if (tab === 'riwayat') renderHistory();
   if (tab === 'perangkat') renderDevice();
   if (tab === 'info') renderInfoPage();
@@ -2036,8 +2182,14 @@ $$('[data-set-theme]').forEach((btn) => {
   btn.addEventListener('click', () => applyTheme(btn.dataset.setTheme));
 });
 
-$$('[data-sound-toggle]').forEach((btn) => {
-  btn.addEventListener('click', () => setSound(!soundEnabled, true));
+$$('[data-notif-toggle]').forEach((btn) => {
+  btn.addEventListener('click', openNotifications);
+});
+
+document.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-set-palette]');
+  if (!btn) return;
+  applyPalette(btn.dataset.setPalette);
 });
 
 $('#sound-toggle-info').addEventListener('click', () => setSound(!soundEnabled, true));
@@ -2055,15 +2207,6 @@ $('#notice-action').addEventListener('click', () => {
   else if (noticeAction.type === 'unmute') sendCommand('unmute', 'Nyalakan buzzer');
   else if (noticeAction.type === 'valve_open') sendCommand('valve_open', 'Buka katup');
   else if (noticeAction.type === 'wifi_guide') goWifiGuide();
-});
-
-$('#summary-cta').addEventListener('click', () => {
-  const btn = $('#summary-cta');
-  const action = btn.dataset.action;
-  if (action === 'mute') sendCommand('mute', 'Matikan buzzer');
-  else if (action === 'unmute') sendCommand('unmute', 'Nyalakan buzzer');
-  else if (action === 'test') sendCommand('buzzer_test', 'Tes buzzer');
-  else if (action === 'wifi_guide') goWifiGuide();
 });
 
 $('#valve-btn').addEventListener('click', () => {
@@ -2188,6 +2331,7 @@ let resizeTimer = null;
 window.addEventListener('resize', () => {
   if (resizeTimer) clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
+    positionDockGlider(true);
     if (activeTab === 'monitor' && state) renderChart();
   }, 120);
 });
@@ -2201,10 +2345,14 @@ async function boot() {
   soundEnabled = false;
   try {
     soundEnabled = localStorage.getItem('lpg.sound') === '1';
+    const savedPalette = localStorage.getItem('lpg.palette');
+    if (savedPalette && PALETTES.some((p) => p.id === savedPalette)) palette = savedPalette;
+    notifSeen = localStorage.getItem('lpg.notifSeen') || '';
   } catch {
     soundEnabled = false;
   }
   applyTheme(currentTheme());
+  applyPalette(palette, false);
   setSound(soundEnabled, false);
   syncChartControls();
   try {

@@ -290,7 +290,10 @@ test('alur utama: gas bahaya, matikan buzzer, lalu pulih otomatis tanpa reset', 
     assert.equal(state.telemetry.valveTutup, true);
     assert.equal(state.command.pending, null);
     assert.equal(state.command.last.ok, true);
-    assert.ok(state.events.some((e) => e.title === 'Buzzer dimatikan'));
+    const mutedEvent = state.events.find((e) => e.title === 'Buzzer dimatikan');
+    assert.ok(mutedEvent);
+    assert.match(mutedEvent.detail, /oleh operator/i);
+    assert.match(mutedEvent.detail, /dashboard/i);
 
     // Gas hilang -> firmware otomatis mematikan alarm, unmute, dan membuka katup.
     ctx.advance(3000);

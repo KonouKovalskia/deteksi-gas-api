@@ -1,6 +1,6 @@
 # LPG Guard
 
-Sistem deteksi dini gas dan api berbasis ESP32 untuk tugas Pemrograman Platform IoT. Sensor gas MQ-2 dan sensor api KY-026 dibaca langsung oleh ESP32; saat bahaya, buzzer berbunyi cepat (*tititititi*), relay menutup katup gas, dan dashboard web menampilkan peringatan.
+Sistem deteksi dini gas dan api berbasis ESP32 untuk tugas Pemrograman Platform IoT. Sensor gas MQ-2 dan sensor api KY-026 dibaca langsung oleh ESP32; saat bahaya, buzzer berbunyi cepat *tititititi* untuk gas dan panjang *tiiitt tiiitt* untuk api, relay menutup katup gas, dan dashboard web menampilkan peringatan.
 
 - Dashboard online: **https://lpg-guard.onrender.com**
 - Repo: **https://github.com/KonouKovalskia/deteksi-gas-api**
@@ -10,7 +10,7 @@ Sistem deteksi dini gas dan api berbasis ESP32 untuk tugas Pemrograman Platform 
 
 | Kondisi | Yang terjadi |
 | --- | --- |
-| Gas atau api terdeteksi | Status **BAHAYA** (merah), buzzer berbunyi *tititititi*, katup gas menutup otomatis, insiden & kejadian tercatat. |
+| Gas atau api terdeteksi | Status **BAHAYA** (merah), buzzer berbunyi *tititititi* (gas) atau *tiiitt tiiitt* (api), katup gas menutup otomatis, insiden & kejadian tercatat. |
 | Operator menekan **Matikan Buzzer** | Buzzer langsung berhenti. Status tetap **BAHAYA** sampai gas/api benar-benar hilang. Bisa dinyalakan lagi. |
 | Gas dan api sudah hilang | Alarm pulih **otomatis**: status **AMAN** (hijau), buzzer siap untuk kejadian berikutnya, katup membuka otomatis. **Tidak ada reset yang mengunci.** |
 | Perangkat terputus | Status **TERPUTUS**, data terakhir ditandai, tombol kontrol dinonaktifkan. Alarm lokal di ESP32 tetap jalan tanpa internet. |
@@ -36,7 +36,7 @@ LPG GUARD/
 
 ## Cara menghubungkan ESP32 ke Wi-Fi (tanpa laptop)
 
-Firmware v2.1 punya mode pengaturan mandiri. Hotspot **`LPG-Guard-Setup`** terbuka otomatis jika:
+Firmware v2.2 punya mode pengaturan mandiri dengan halaman setup bergaya dashboard (font Plus Jakarta Sans & Barlow Condensed di-embed, logo baru). Hotspot **`LPG-Guard-Setup`** terbuka otomatis jika:
 
 - Wi-Fi belum pernah diatur, atau
 - Wi-Fi tersimpan gagal tersambung (setelah ±25 detik saat menyala), atau
@@ -77,12 +77,13 @@ Di Monitor akan muncul kartu **Mode demo → Coba skenario**. Aktifkan **Gas boc
 
 ## Fitur dashboard
 
-- **Desain** mengikuti bahasa visual referensi: font *Plus Jakarta Sans*, *Barlow Condensed*, *DM Mono*; tema gelap `#141719/#202427` dengan aksen mint `#8deab4`, biru `#0065ff`, amber `#ffcb52`, coral `#ff8f87`; kartu radius 28px; hero gradient mint→biru dengan blob bergerak; sidebar desktop dan dock melayang mobile; ikon & tombol bulat. Tersedia **tema terang** di Info atau tombol matahari/bulan.
-- **Monitor** — hero status besar (AMAN / BAHAYA / PEMANASAN / TERPUTUS), banner peringatan kontekstual, kartu ringkasan 4 tile (buzzer, katup, gas, api), kartu sensor dengan meter, grafik 1/5/15 menit (gas & api, tooltip, statistik sekarang/rata-rata/tertinggi/terendah), kartu katup gas, kontrol cepat (FAB tengah), kejadian terbaru, dan pintasan.
-- **Riwayat** — dua tampilan: **Kejadian** (cari, filter jenis & waktu) dan **Insiden** (kartu per episode bahaya dengan durasi, pemicu, puncak ADC, mute, katup; ketuk untuk detail). Ekspor CSV.
-- **Perangkat** — panduan Wi-Fi tanpa laptop, tombol **Ganti Wi-Fi ESP32**, info ESP32 (firmware, uptime, IP, SSID, RSSI), ambang sensor, tombol **Tes buzzer** & **Kalibrasi ulang gas**, perintah terakhir, dan diagnostik (umur data, interval kirim, rentang gas, sinyal Wi-Fi).
-- **Info** — profil & keluar, pilihan tema Gelap/Terang, suara peringatan browser (*tititititi*, tidak memengaruhi buzzer fisik), ekspor CSV kejadian/insiden/sampel, panduan perilaku alarm, dan peta pin.
-- **Kontrol cepat (FAB)** — di mode bahaya, tombol tengah dock/sidebar langsung menjadi **Matikan Buzzer** (merah berdenyut). Saat aman, membuka bottom sheet berisi Matikan/Nyalakan buzzer, buka/tutup katup, tes buzzer, kalibrasi gas, dan atur Wi-Fi.
+- **Desain** mengikuti bahasa visual referensi: font *Plus Jakarta Sans*, *Barlow Condensed*, *DM Mono*; logo perisai-flame LPG Guard baru; tema gelap `#141719/#202427` dan **tema terang**; **4 palet warna aksen** (Segar, Senja, Samudra, Lavender) yang bisa dipilih di Info atau di bagian bawah Kontrol cepat; kartu radius 28px; hero gradient yang berubah mulus sesuai status dengan teks latar beranimasi (`AMAN` / `BAHAYA` / `PANAS` / `PUTUS`); sidebar desktop dan **dock mobile liquid glass** dengan indikator bulat yang meluncur halus.
+- **Monitor** — hero status besar dengan transisi halus (AMAN / BAHAYA / PEMANASAN / TERPUTUS), teks status fun *“Zona aman · LPG Guard berjaga”*, banner peringatan kontekstual, kartu ringkasan 4 tile (buzzer, katup, gas, api), kartu sensor dengan meter, grafik dengan kontrol **Sensor** (Gas/Api) dan **Rentang** (1/5/15 mnt) yang dipisah jelas + tooltip & statistik, kartu katup gas, kejadian terbaru, dan pintasan.
+- **Notifikasi (ikon lonceng)** — panel notifikasi berisi update terbaru: siapa yang mematikan/menyalakan buzzer atau katup (mis. *“oleh operator melalui dashboard”*), alarm, perangkat online/offline; titik merah penanda belum dibaca; tombol **Bagikan status** (Web Share/clipboard) dan **Semua riwayat**.
+- **Riwayat** — **Kejadian** (cari, filter jenis & waktu) dan **Insiden** (kartu episode bahaya dengan durasi, pemicu, puncak ADC, mute, katup; ketuk untuk detail). Ekspor CSV.
+- **Perangkat** — panduan Wi-Fi tanpa laptop + tips pindah ke hotspot laptop 2,4 GHz/server lokal, tombol **Ganti Wi-Fi ESP32**, info ESP32 (firmware, uptime, IP, SSID, RSSI), ambang sensor, **Tes buzzer** & **Kalibrasi ulang gas**, perintah terakhir, dan diagnostik.
+- **Info** — profil & keluar, tema Gelap/Terang, palet warna, suara peringatan browser (pola gas/api, tidak memengaruhi buzzer fisik), ekspor CSV, panduan perilaku alarm, dan peta pin.
+- **Kontrol cepat (FAB)** — di desktop berada di paling bawah sidebar, di mobile menjadi tombol tengah dock. Saat bahaya langsung menjadi **Matikan Buzzer** (merah berdenyut); saat aman membuka bottom sheet berisi aksi kontrol, tes, kalibrasi, Wi-Fi, dan pemilih palet warna.
 - **Peran** — `pemantau` hanya melihat; semua kontrol dinonaktifkan dan ditolak server.
 
 ## Firmware ESP32
@@ -93,7 +94,7 @@ Core: **esp32 by Espressif Systems 4.0.0** — tidak perlu library tambahan.
 
 ### Perilaku
 
-- **Buzzer:** pola cepat *tititititi* — gas: 2200 Hz nyala 80 ms / jeda 80 ms; api: 3200 Hz nyala 55 ms / jeda 55 ms; tes buzzer: pola gas 1,5 detik.
+- **Buzzer:** gas = pola cepat *tititititi* (2200 Hz, nyala 80 ms / jeda 80 ms); api = pola panjang *tiiitt tiiitt* (3200 Hz, nyala 650 ms / jeda 350 ms); tes buzzer = pola gas 1,5 detik. Suara browser mengikuti pola yang sama.
 - **Pemanasan:** sensor gas 60 detik di udara bersih. Baseline disimpan di NVS; kalibrasi ulang lewat dashboard atau tombol serial `b` di udara bersih.
 - **Ambang gas:** alarm jika `ADC - baseline > GAS_MARGIN` (default 150) dengan histeresis 30 ADC; alarm berhenti setelah pembacaan turun dan stabil 3 detik.
 - **Ambang api:** alarm jika `ADC < FLAME_THRESHOLD` (default 1500), berhenti setelah 1 detik stabil. Sensor api dicopot → `PAKAI_SENSOR_API = false` (default).

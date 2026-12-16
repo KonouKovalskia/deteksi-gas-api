@@ -20,11 +20,11 @@ Sensor KY-026 (GPIO32)┘             ▲                                       
 
 Header wajib: `X-Kunci-Alat: <KUNCI_ALAT>` dan `Content-Type: application/json`.
 
-Contoh body telemetri (v2.1):
+Contoh body telemetri (v2.2):
 
 ```json
 {
-  "fw": "2.1.0", "id": "esp32-01",
+  "fw": "2.2.0", "id": "esp32-01",
   "gas": 912, "gasBaseline": 900, "gasDelta": 12, "gasMargin": 150, "gasEnabled": true,
   "api": 4095, "flameThreshold": 1500, "flameEnabled": false,
   "warmup": false, "warmupLeft": 0,
@@ -102,7 +102,9 @@ Saat kembali aman, insiden ditutup otomatis. Jika perangkat restart di tengah ba
 ## Mode setup Wi-Fi perangkat
 
 - Firmware menyimpan konfigurasi di NVS: namespace `wifi` key `jaringan` (`{char nama[33]; char sandi[64];}` — kompatibel firmware lama), namespace `lpg` key `kunci`, `server`, `baseline`.
-- Hotspot `LPG-Guard-Setup` (AP+STA, IP `192.168.4.1`) menjalankan WebServer (`/`, `/scan`, `/save`) + DNSServer captive portal. Halaman setup ada di `setup_page.h`.
+- Hotspot `LPG-Guard-Setup` (AP+STA, IP `192.168.4.1`) menjalankan WebServer (`/`, `/scan`, `/save`) + DNSServer captive portal. Halaman setup ada di `setup_page.h`; font Plus Jakarta Sans & Barlow Condensed di-embed sebagai data URI agar tampil sama seperti dashboard tanpa internet.
+- Perintah `wifi_setup` ditunggu sampai ack POST selesai baru ESP32 masuk mode AP, sehingga dashboard menerima konfirmasi berhasil sebelum perangkat offline.
+- Event kontrol dari dashboard mencatat pelaku, mis. “Buzzer dimatikan (oleh operator melalui dashboard)” yang tampil di panel Notifikasi.
 - Pemicu: belum ada Wi-Fi, gagal connect 25 detik saat boot, Wi-Fi putus > 60 detik, 3× HTTP 401 (kunci salah), perintah `wifi_setup` (ditunda 1,5 detik agar ack terkirim), atau serial `w`.
 - Jika sedang bahaya, permintaan masuk mode setup ditunda sampai aman.
 
