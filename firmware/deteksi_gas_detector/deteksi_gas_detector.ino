@@ -49,6 +49,15 @@ char nonce[33]{};
 uint32_t nonceAt = 0, usbAt = 0, reportAt = 0, lastPrint = 0;
 bool usb = false, beep = false, relay = false;
 
+#ifndef LPG_GAS_ONLY_BENCH
+#define LPG_GAS_ONLY_BENCH 0
+#endif
+
+bool flameReadyForReset() {
+  return fireChannel.health == detector::READY ||
+    (DETECTOR_BENCH_ENABLED && LPG_GAS_ONLY_BENCH && !saved.flameVerified && !(saved.mask & 2));
+}
+
 void stopOutputs() {
   noTone(PIN_BUZZER);
   digitalWrite(PIN_BUZZER, LOW);
@@ -66,7 +75,11 @@ bool persist() {
 void outputs() {
   const bool alarm = saved.mask != 0;
   static int lastHz = -1;
-  int hz = saved.mask & 2 ? 4250 : alarm ? 2000 : 0;
+  const uint32_t phase = millis() % 1000;
+  const uint32_t sweep = phase < 500 ? phase : 1000 - phase;
+  const int baseHz = (saved.mask & 2) ? 2600 : 1700;
+  const int step = (saved.mask & 2) ? 3 : 2;
+  const int hz = alarm ? baseHz + int(sweep * step) : 0;
   if (hz != lastHz) {
     if (hz) tone(PIN_BUZZER, hz);
     else { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); }
@@ -167,7 +180,7 @@ void serialLine(char* line) {
     Serial.println(persist() ? "DETECT CAL API SAVED" : "DETECT STORAGE FAULT");
   } else if (!strcmp(line, "DETECT RESET")) {
     if (!safeSince || uint32_t(millis() - safeSince) < 5000 || gasChannel.health != detector::READY ||
-        fireChannel.health != detector::READY || gasChannel.active || fireChannel.active || storageFault) {
+        !flameReadyForReset() || gasChannel.active || fireChannel.active || storageFault) {
       Serial.println("DETECT RESET REJECTED: not locally checked/stable"); return;
     }
     Saved old = saved;
@@ -372,7 +385,7 @@ void loop() {
     outputs(); // buzzer before persistence/network
     persist();
   }
-  if (gasChannel.health == detector::READY && fireChannel.health == detector::READY &&
+  if (gasChannel.health == detector::READY && flameReadyForReset() &&
       !gasChannel.active && !fireChannel.active && gasChannel.hits == 0 && fireChannel.hits == 0 &&
       !storageFault) {
     if (!safeSince) safeSince = millis();
