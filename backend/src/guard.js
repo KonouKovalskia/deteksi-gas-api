@@ -197,6 +197,14 @@ export class Guard {
       this.now(),
     );
   }
+  detectorNotice(title, body) {
+    const id = randomUUID(), payload = { title: 'LPG Guard — ' + title,
+      body: this.location + ' · ' + this.device + '\n' + body, tag: id, url: '/perangkat' };
+    const targets = this.all('SELECT id FROM subscriptions').map(r => r.id);
+    if (this.telegram) targets.push('telegram');
+    if (this.email) targets.push('email');
+    for (const target of targets) this.enqueue(target, payload, id + ':' + target);
+  }
   transition(a, t, type, late = false, eventId) {
     let i = this.incident(a.incidentId);
     if (late && i) {
@@ -241,13 +249,13 @@ export class Guard {
     if (!late) this.active = i.recoveredAt ? null : i;
     if (!late && !i.recoveredAt && (first || escalated)) {
       const title =
-        (this.sim ? '[UJI] ' : '') +
+        (this.sim ? '[UJI] ' : t.firmwareVersion === 'bench-detector-1.0' ? '[PROTOTIPE] ' : '') +
         'LPG Guard · ' +
         (i.causes.length > 1
-          ? 'Gas dan api terdeteksi'
+          ? 'BAHAYA: indikasi kebocoran gas dan api terdeteksi'
           : i.causes[0] === 'gas'
-            ? 'Indikasi gas terdeteksi'
-            : 'Api terdeteksi');
+            ? 'PERINGATAN: indikasi kebocoran gas terdeteksi'
+            : 'Api terdeteksi — BAHAYA');
       const reading = (c) => c?.health === 'ready' ? c.rawAdc + ' ADC' : 'belum valid';
       const text = [
         this.location + ' · ' + this.device,
@@ -255,7 +263,7 @@ export class Guard {
           ' WIB' + (i.estimatedTime ? ' (perkiraan)' : ''),
         'Gas ' + reading(t.gas) + ' · Api ' + reading(t.flame),
         this.sim ? 'Simulasi alarm. Buka detail insiden.' :
-          'Alarm terkunci. Jauhi area dan cari bantuan dari tempat aman.',
+          'Alarm terkunci. Jauhi area dan cari bantuan dari tempat aman. Posisi katup belum terverifikasi.',
       ].join('\n');
       const payload = { title, body: text, tag: i.incidentId, url: '/riwayat/' + i.incidentId };
       const targets = this.all('SELECT id FROM subscriptions').map((r) => r.id);
@@ -314,7 +322,11 @@ export class Guard {
     return true;
   }
   disconnect() {
-    if (this.online) this.event('Perangkat', 'OFFLINE');
+    if (this.online) {
+      this.event('Perangkat', 'OFFLINE');
+      if (this.last?.firmwareVersion === 'bench-detector-1.0')
+        this.detectorNotice('ESP32 terputus', 'Data tidak diperbarui. Kondisi sensor tidak dapat dipastikan.');
+    }
     this.online = false;
     this.signal('device.state');
   }
@@ -334,8 +346,14 @@ export class Guard {
       if (!this.online) this.event('Perangkat', 'ONLINE');
       if (this.last?.bootId !== t.bootId) this.event('Perangkat', 'BOOT', null, { bootId: t.bootId });
       for (const key of ['gas', 'flame'])
-        if (this.last?.[key].health !== t[key].health)
+        if (this.last?.[key].health !== t[key].health) {
           this.event('Perangkat', 'SENSOR_' + t[key].health.toUpperCase(), null, { channel: key });
+          if (t.firmwareVersion === 'bench-detector-1.0' && t[key].health === 'fault')
+            this.detectorNotice('Gangguan sensor ' + (key === 'gas' ? 'gas' : 'api'),
+              'Pembacaan tidak valid. Jangan menganggap kondisi aman; periksa sensor.');
+        }
+      if (t.firmwareVersion === 'bench-detector-1.0' && t.storageFault && !this.last?.storageFault)
+        this.detectorNotice('Gangguan penyimpanan ESP32', 'Status alarm tidak dapat dipastikan tersimpan. Periksa alat.');
       if (prev && prev.incidentId !== a?.incidentId && !t.storageFault) {
         this.transition({ ...prev, activeTriggers: [] }, t, 'RECOVERED_LOCAL');
         changed = true;
