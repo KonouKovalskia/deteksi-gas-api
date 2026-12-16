@@ -23,6 +23,7 @@ struct Sample {
   int gas, flame, baseline;
   detector::Health gasHealth, flameHealth;
   bool gasActive, flameActive, gasAlarm, flameAlarm, storageFault, localReset;
+  bool gasOnlyBench, buzzerReady, buzzerMuted, buzzerOn;
 };
 struct Saved {
   uint32_t magic = 0x4c504731;
@@ -43,6 +44,8 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 Sample latest{};
 bool sampled = false;
 std::atomic<uint32_t> lastPost{0};
+std::atomic<uint32_t> silenceRequestedAt{0};
+bool buzzerMuted = false;
 std::atomic<bool> provisioning{false};
 QueueHandle_t wifiQueue;
 char nonce[33]{};
@@ -73,7 +76,7 @@ bool persist() {
   return true;
 }
 void outputs() {
-  const bool alarm = saved.mask != 0;
+  const bool alarm = saved.mask != 0 && !buzzerMuted;
   static int lastHz = -1;
   const uint32_t phase = millis() % 1000;
   const uint32_t sweep = phase < 500 ? phase : 1000 - phase;
@@ -105,11 +108,13 @@ void encode(char* out, size_t size, const Sample& s) {
     "{\"detectorV1\":true,\"gas\":%d,\"api\":%d,\"naik\":%d,\"margin\":%d,\"batasApi\":%d,"
     "\"adaGas\":%s,\"adaApi\":%s,\"alarmGas\":%s,\"alarmApi\":%s,"
     "\"valveTutup\":true,\"pemanasan\":%s,\"ack\":-1,\"berhasil\":false,"
-    "\"gasHealth\":\"%s\",\"flameHealth\":\"%s\",\"storageFault\":%s,\"localReset\":%s,\"buzzerOn\":%s}",
+    "\"gasHealth\":\"%s\",\"flameHealth\":\"%s\",\"storageFault\":%s,\"localReset\":%s,\"buzzerOn\":%s,"
+    "\"gasOnlyBench\":%s,\"benchBuzzerReady\":%s,\"benchBuzzerMuted\":%s}",
     s.gas, s.flame, rise, detector::GAS_MARGIN, detector::FLAME_LIMIT,
     boolJson(s.gasActive), boolJson(s.flameActive), boolJson(s.gasAlarm), boolJson(s.flameAlarm),
     boolJson(warm), detector::name(s.gasHealth), detector::name(s.flameHealth),
-    boolJson(s.storageFault), boolJson(s.localReset), boolJson(s.gasAlarm || s.flameAlarm));
+    boolJson(s.storageFault), boolJson(s.localReset), boolJson(s.buzzerOn),
+    boolJson(s.gasOnlyBench), boolJson(s.buzzerReady), boolJson(s.buzzerMuted));
 }
 bool decode(const char* hex, char* out, size_t capacity, size_t minimum) {
   size_t n = strlen(hex);
@@ -334,6 +339,8 @@ void networkTask(void*) {
           http.addHeader("Content-Type", "application/json");
           http.addHeader("X-Kunci-Alat", KUNCI_ALAT);
           int code = http.POST((uint8_t*)body, strlen(body));
+          if (code == 200 && s.buzzerReady && !s.buzzerMuted && http.getString() == "SILENCE_BUZZER")
+            silenceRequestedAt.store(millis());
           http.end();
           if (code == 200) lastPost.store(millis());
           else {
@@ -390,10 +397,17 @@ void loop() {
       !storageFault) {
     if (!safeSince) safeSince = millis();
   } else safeSince = 0;
+  const bool gasOnlyBench = DETECTOR_BENCH_ENABLED && LPG_GAS_ONLY_BENCH && !saved.flameVerified;
+  const bool stable = safeSince && uint32_t(millis() - safeSince) >= 5000;
+  const bool buzzerReady = gasOnlyBench && saved.mask == 1 && stable;
+  const uint32_t silenceAt = silenceRequestedAt.exchange(0);
+  if (!buzzerReady) buzzerMuted = false;
+  else if (silenceAt && uint32_t(millis() - silenceAt) < INTERVAL_MS) buzzerMuted = true;
   outputs();
   Sample s{gasChannel.value, fireChannel.value, saved.baseline, gasChannel.health, fireChannel.health,
     gasChannel.active, fireChannel.active, bool(saved.mask & 1), bool(saved.mask & 2), storageFault,
-    saved.reset && safeSince && uint32_t(millis() - safeSince) >= 5000 && !saved.mask && !storageFault};
+    saved.reset && stable && !saved.mask && !storageFault,
+    gasOnlyBench, buzzerReady, buzzerMuted, beep};
   portENTER_CRITICAL(&lock);
   latest = s; sampled = true;
   portEXIT_CRITICAL(&lock);
