@@ -366,3 +366,292 @@ class SensorPainter extends CustomPainter {
       old.alert != alert ||
       old.stale != stale;
 }
+
+class Credits extends StatelessWidget {
+  const Credits({super.key});
+  @override
+  Widget build(BuildContext context) => const Center(
+    child: Text(
+      'Dibuat oleh Fijar Satria Pinandita Mangkauna · Faiz · Abdul',
+      textAlign: TextAlign.center,
+      style: TextStyle(fontSize: 12, height: 1.55, color: muted),
+    ),
+  );
+}
+
+class GuardMark extends StatelessWidget {
+  final double size;
+  const GuardMark(this.size, {super.key});
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: CustomPaint(painter: _ShieldFlame()),
+  );
+}
+
+class _ShieldFlame extends CustomPainter {
+  @override
+  void paint(Canvas c, Size s) {
+    c.scale(s.width / 48);
+    final shield = Path()
+      ..moveTo(24, 2)
+      ..lineTo(44, 10)
+      ..lineTo(44, 22)
+      ..quadraticBezierTo(44, 38, 24, 46)
+      ..quadraticBezierTo(4, 38, 4, 22)
+      ..lineTo(4, 10)
+      ..close();
+    final flame = Path()
+      ..moveTo(24, 38)
+      ..cubicTo(7, 32, 23, 19, 22, 11)
+      ..quadraticBezierTo(30, 16, 29, 24)
+      ..lineTo(34, 20)
+      ..quadraticBezierTo(39, 32, 24, 38)
+      ..close();
+    c.drawPath(
+      shield,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xffc7ffef), mint, Color(0xff57b3ff)],
+        ).createShader(const Rect.fromLTWH(0, 0, 48, 48)),
+    );
+    c.drawPath(flame, Paint()..color = bg);
+    c.drawPath(
+      Path()
+        ..moveTo(24, 36)
+        ..quadraticBezierTo(18, 33, 25, 25)
+        ..quadraticBezierTo(31, 33, 24, 36),
+      Paint()..color = mint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ShieldFlame old) => false;
+}
+
+class Frost extends StatelessWidget {
+  final Widget child;
+  final double radius;
+  const Frost({super.key, required this.child, this.radius = 30});
+  @override
+  Widget build(BuildContext context) {
+    final edge = BorderRadius.circular(radius);
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: edge,
+        border: Border.all(color: const Color(0x42dbf8ff)),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xc0355062), Color(0xda142937), Color(0xc524394b)],
+        ),
+      ),
+      child: child,
+    );
+    return ClipRRect(
+      borderRadius: edge,
+      child: MediaQuery.highContrastOf(context)
+          ? ColoredBox(color: bg, child: surface)
+          : BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: surface,
+            ),
+    );
+  }
+}
+
+class LiveDot extends StatefulWidget {
+  const LiveDot({super.key});
+  @override
+  State<LiveDot> createState() => _LiveDot();
+}
+
+class _LiveDot extends State<LiveDot> with SingleTickerProviderStateMixin {
+  late final pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1900),
+  );
+  @override
+  void dispose() {
+    pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final animate =
+        !store.still &&
+        !store.stale &&
+        !MediaQuery.disableAnimationsOf(context);
+    if (animate && !pulse.isAnimating) pulse.repeat();
+    if (!animate) pulse.stop();
+    return RepaintBoundary(
+      child: SizedBox.square(
+        dimension: 20,
+        child: AnimatedBuilder(
+          animation: pulse,
+          builder: (_, child) => Stack(
+            alignment: Alignment.center,
+            children: [
+              if (animate)
+                Container(
+                  width: 9 + 11 * pulse.value,
+                  height: 9 + 11 * pulse.value,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      width: 1.6,
+                      color: mint.withAlpha((200 * (1 - pulse.value)).round()),
+                    ),
+                  ),
+                ),
+              child!,
+            ],
+          ),
+          child: const DecoratedBox(
+            decoration: BoxDecoration(color: mint, shape: BoxShape.circle),
+            child: SizedBox.square(dimension: 8),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SensorSwitch extends StatefulWidget {
+  final bool fire;
+  final ValueChanged<bool> select;
+  const SensorSwitch(this.fire, this.select, {super.key});
+  @override
+  State<SensorSwitch> createState() => _SensorSwitch();
+}
+
+class _SensorSwitch extends State<SensorSwitch> {
+  double? drag;
+  @override
+  Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final progress = drag ?? (widget.fire ? 1.0 : 0.0);
+    final duration = drag != null || MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 230);
+    return SizedBox(
+      width: 188 * scale,
+      child: Frost(
+        child: LayoutBuilder(
+          builder: (context, b) {
+            void track(Offset p) => setState(
+              () => drag = (p.dx / b.maxWidth * 2 - .5).clamp(0.0, 1.0),
+            );
+            return GestureDetector(
+              excludeFromSemantics: true,
+              onHorizontalDragStart: (e) => track(e.localPosition),
+              onHorizontalDragUpdate: (e) => track(e.localPosition),
+              onHorizontalDragCancel: () => setState(() => drag = null),
+              onHorizontalDragEnd: (e) {
+                final speed = e.primaryVelocity ?? 0;
+                widget.select(
+                  speed.abs() > 350 ? speed > 0 : (drag ?? progress) >= .5,
+                );
+                setState(() => drag = null);
+              },
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: AnimatedAlign(
+                        alignment: Alignment(progress * 2 - 1, 0),
+                        duration: duration,
+                        curve: Curves.easeOutCubic,
+                        child: FractionallySizedBox(
+                          widthFactor: .5,
+                          heightFactor: 1,
+                          child: AnimatedContainer(
+                            duration: duration,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(32),
+                              border: Border.all(color: white.withAlpha(160)),
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  Color.lerp(
+                                    white,
+                                    Color.lerp(mint, warn, progress),
+                                    .55,
+                                  )!,
+                                  Color.lerp(mint, warn, progress)!,
+                                ],
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Color.lerp(
+                                    mint,
+                                    warn,
+                                    progress,
+                                  )!.withAlpha(62),
+                                  blurRadius: 13,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      for (final fire in [false, true])
+                        Expanded(
+                          child: Semantics(
+                            selected: fire == widget.fire,
+                            child: TextButton(
+                              onPressed: () => widget.select(fire),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(42, 48),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                                foregroundColor: fire == (progress >= .5)
+                                    ? bg
+                                    : white,
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (b.maxWidth >= 166 * scale) ...[
+                                    Icon(
+                                      fire
+                                          ? Icons.local_fire_department_rounded
+                                          : Icons.air_rounded,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 5),
+                                  ],
+                                  Flexible(
+                                    child: Text(
+                                      fire ? 'Api' : 'Gas',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

@@ -80,9 +80,35 @@ function guardListen(cb) {
 const reg =
   'serviceWorker' in navigator ? navigator.serviceWorker.register('/sw.js').catch(() => null) : null;
 let audioCtx, lastSound;
-function chime() {
-  const ctx = audioCtx;
-  for (const [offset, hz] of [[0, 660], [0.19, 880], [0.38, 660]]) {
+let toneProfile = 0;
+try {
+  const saved = Number(localStorage.getItem('guard-tone'));
+  if ([0, 1, 2].includes(saved)) toneProfile = saved;
+} catch {}
+async function toneSettings(action, input) {
+  if (action === 'status') return {profile:toneProfile, sound:audioCtx?.state === 'running'};
+  if (![0, 1, 2].includes(input.profile)) return {error:'Pilih salah satu nada.'};
+  if (action === 'choose') {
+    toneProfile = input.profile;
+    try { localStorage.setItem('guard-tone',String(toneProfile)); }
+    catch { return {temporary:true}; }
+    return {profile:toneProfile};
+  }
+  if (action === 'preview') {
+    const sample = new AudioContext();
+    try {
+      await sample.resume();
+      chime(sample, input.profile);
+      await new Promise(resolve => setTimeout(resolve, 1150));
+    } finally { await sample.close(); }
+    return {ok:true};
+  }
+  return {error:'Pilihan suara tidak tersedia.'};
+}
+function chime(ctx = audioCtx, profile = toneProfile) {
+  const frequencies = [[660,660,660], [660,880,660,880], [660,770,880,660,770,880]];
+  for (const [index, hz] of frequencies[profile].entries()) {
+    const offset = index * (profile === 1 ? .29 : .18);
     const wave = ctx.createOscillator(), gain = ctx.createGain(), at = ctx.currentTime + offset;
     wave.frequency.value = hz;
     gain.gain.setValueAtTime(0.001, at);
@@ -358,6 +384,7 @@ async function guardCall(path, method, json) {
     return JSON.stringify(
       path === '#wifi' ? await provisionWifi(method, JSON.parse(json)) :
       path === '#usb' ? await usbLink(method) :
+      path === '#tone' ? await toneSettings(method, JSON.parse(json)) :
       path === '#push' ? await pushInfo(method) : await guardRequest(path, method, JSON.parse(json)),
     );
   } catch (e) {

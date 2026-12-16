@@ -35,7 +35,7 @@ String alarmTitle(Json i) => (i['activeTriggers'] as List).isEmpty
     : i['activeTriggers'].length == 2
     ? 'Gas dan api terdeteksi'
     : i['activeTriggers'].contains('gas')
-    ? 'Indikasi gas terdeteksi'
+    ? 'Indikasi kebocoran gas terdeteksi'
     : 'Api terdeteksi';
 int ageMs(Json? t, DateTime now) => t == null
     ? 999999
@@ -47,7 +47,7 @@ int ageMs(Json? t, DateTime now) => t == null
 String status(Json? t, Json? i, bool online, int age) {
   if (i != null) return alarmTitle(i);
   if (t == null) return 'Pembacaan belum bisa diverifikasi';
-  if (!online || age >= 15000) return 'ESP32 terputus';
+  if (!online || age >= 15000) return 'Perangkat terputus';
   if (age >= 6000) return 'Data tidak terkini';
   if (t['storageFault'] == true ||
       [
@@ -65,12 +65,13 @@ const labels = {
   'ALARM_CAUSE_ADDED': 'Pemicu bertambah',
   'TRIGGER_CHANGED': 'Pemicu berubah',
   'SIGNAL_CLEARED': 'Pemicu reda',
-  'RECOVERED_LOCAL': 'Alarm selesai',
+  'RECOVERED_LOCAL': 'Pemeriksaan lokal selesai',
   'ACK': 'Sudah dilihat',
   'ONLINE': 'Perangkat terhubung',
   'OFFLINE': 'Perangkat terputus',
   'BOOT': 'Perangkat menyala',
-  'PENDING': 'Diterima backend',
+  'PENDING': 'Diterima server',
+  'SIM_VALVE_RULE': 'Aturan katup simulasi diubah',
   'TIMED_OUT': 'Belum terkonfirmasi',
   'APPLIED': 'Diterapkan',
   'REJECTED': 'Ditolak',
@@ -82,8 +83,6 @@ const labels = {
   'BUZZER_TEST': 'Uji buzzer',
   'RELAY_TEST': 'Uji relay',
   'OUTPUT_STOP': 'Hentikan keluaran uji',
-  'VALVE_CLOSE': 'Tutup katup',
-  'ALARM_RESET': 'Reset alarm dan buka katup',
   'gas': 'Gas',
   'flame': 'Api',
   'alarm': 'Alarm',
@@ -94,12 +93,6 @@ const labels = {
   'warming': 'Pemanasan',
   'fault': 'Gangguan',
 };
-bool hasValve(Json? t) => t?['capabilities']?['valve'] == true;
-String valveState(dynamic o) => o?['relayEnergized'] == null
-    ? 'Belum diketahui'
-    : o['relayEnergized']
-    ? 'Terbuka'
-    : 'Tertutup';
 String label(dynamic v) => labels[v] ?? v?.toString() ?? '—';
 String commandState(Json c, DateTime now) =>
     c['status'] == 'PENDING' &&
