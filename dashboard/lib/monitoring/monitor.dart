@@ -10,12 +10,8 @@ class Monitor extends StatelessWidget {
           sc = MediaQuery.textScalerOf(context).scale(14) / 14;
       final landscape =
           MediaQuery.sizeOf(context).height < 450 && b.maxWidth >= 520 * sc;
-      final w = b.maxWidth,
-          cols = landscape || w >= 604 * sc
-              ? 4
-              : w >= 282 * sc
-              ? 2
-              : 1;
+      final w = b.maxWidth;
+      final cols = w >= 280 * sc ? 2 : 1;
       final compact = w < 850;
       final narrowCard = ((w - (cols - 1) * 8) / cols) / sc < 171;
       final mobile = w < 500 || landscape;
@@ -29,7 +25,7 @@ class Monitor extends StatelessWidget {
           : store.stale || state != 'Tidak ada alarm aktif'
           ? warn
           : mint;
-      final out = t?['outputs'], gas = t?['gas'], flame = t?['flame'];
+      final gas = t?['gas'], flame = t?['flame'];
       final message = col([
         flow([
           Icon(
@@ -50,7 +46,7 @@ class Monitor extends StatelessWidget {
           size: landscape
               ? 26
               : w >= 850
-              ? 46
+              ? 39
               : w >= 500
               ? 36
               : w >= 358
@@ -58,7 +54,7 @@ class Monitor extends StatelessWidget {
               : w >= 324
               ? 27
               : 25,
-          font: condensed,
+          font: w >= 850 ? 'Inter' : condensed,
           weight: FontWeight.w700,
         ),
         SizedBox(height: mobile ? 3 : 8),
@@ -76,12 +72,12 @@ class Monitor extends StatelessWidget {
             size: 13,
           )
         else if (state != 'Tidak ada alarm aktif')
-          note('Periksa diagnostik sensor.')
+          note('Buka Perangkat untuk memeriksa sensor.')
         else
           note(
             mobile
                 ? 'Kedua sensor siap'
-                : 'Kedua sensor siap · dipantau secara langsung',
+                : 'Kedua sensor aktif. Data diperbarui secara langsung.',
           ),
         if (!stale && t?['clockSynced'] == false)
           txt('Jam perangkat belum sinkron', color: warn, size: 13),
@@ -113,35 +109,17 @@ class Monitor extends StatelessWidget {
           reading(flame),
           flame?['detected'] == true ? coral : warn,
         ),
-        (
-          Icons.volume_up_outlined,
-          'Buzzer',
-          stale ? 'Belum diketahui' : label(out?['buzzer']),
-          stale ? 'Terakhir · ${label(out?['buzzer'])}' : 'Keluaran firmware',
-          blue,
-        ),
-        (
-          Icons.toggle_off_outlined,
-          hasValve(t) ? 'Katup' : 'Keluaran relay',
-          stale
-              ? 'Belum diketahui'
-              : hasValve(t)
-              ? valveState(out)
-              : relay(out),
-          stale
-              ? 'Terakhir · ${hasValve(t) ? valveState(out) : relay(out)}'
-              : hasValve(t)
-              ? 'Perintah relay, posisi tidak diukur'
-              : 'Posisi katup tidak terukur',
-          const Color(0xffc6b5ff),
-        ),
       ];
       final events = box(
         col([
-          title('Kejadian terakhir'),
+          flow([
+            const Icon(Icons.history_rounded, color: blue),
+            title('Kejadian terakhir'),
+          ]),
           small,
           if (store.data['recent'].isEmpty) note('Belum ada kejadian tercatat'),
-          for (final e in store.data['recent']) eventTile(e),
+          for (final e in store.data['recent'])
+            eventTile(e, last: e == store.data['recent'].last),
           action(
             'Lihat riwayat',
             () => go('/riwayat'),
@@ -184,7 +162,6 @@ class Monitor extends StatelessWidget {
             color: warn,
             size: 13,
           ),
-          note('Posisi katup tidak terukur'),
           small,
         ],
         if (!stale &&
@@ -203,49 +180,74 @@ class Monitor extends StatelessWidget {
                     child: Semantics(
                       container: true,
                       child: box(
-                        col([
-                          Row(
-                            children: [
-                              Icon(
-                                c.$1,
-                                color: stale ? muted : c.$5,
-                                size: compact ? 18 : 22,
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: txt(
-                                  c.$2,
-                                  color: muted,
-                                  size: narrowCard ? 12 : 14,
-                                ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(height: compact ? 4 : 12),
-                          txt(
-                            c.$3,
-                            size: ['Gas', 'Api'].contains(c.$2)
-                                ? narrowCard
-                                      ? 18
+                        Row(
+                          children: [
+                            Expanded(
+                              child: col([
+                                flow([
+                                  Icon(
+                                    c.$1,
+                                    color: stale ? muted : c.$5,
+                                    size: compact ? 20 : 24,
+                                  ),
+                                  txt(
+                                    c.$2,
+                                    size: compact ? 15 : 18,
+                                    weight: FontWeight.w700,
+                                  ),
+                                ]),
+                                SizedBox(height: compact ? 6 : 10),
+                                txt(
+                                  c.$4,
+                                  size: narrowCard
+                                      ? 15
                                       : compact
-                                      ? 21
-                                      : 26
-                                : narrowCard
-                                ? 15
-                                : compact
-                                ? 17
-                                : 21,
-                            font: ['Gas', 'Api'].contains(c.$2) ? mono : null,
-                            color: stale ? muted : white,
-                            weight: FontWeight.w700,
-                          ),
-                          SizedBox(height: compact ? 3 : 8),
-                          txt(
-                            c.$4,
-                            color: c.$4 == 'Terdeteksi' ? coral : muted,
-                            size: compact ? 12 : 13,
-                          ),
-                        ]),
+                                      ? 18
+                                      : 23,
+                                  color: stale
+                                      ? muted
+                                      : c.$4 == 'Terdeteksi'
+                                      ? coral
+                                      : c.$4 == 'Tidak terdeteksi'
+                                      ? mint
+                                      : warn,
+                                  weight: FontWeight.w700,
+                                ),
+                                SizedBox(height: compact ? 4 : 6),
+                                txt(
+                                  c.$3.startsWith('-')
+                                      ? 'Belum ada angka'
+                                      : 'Sinyal ${c.$3}',
+                                  size: narrowCard ? 12 : 14,
+                                  color: muted,
+                                ),
+                              ]),
+                            ),
+                            if (!stale &&
+                                w >= 820 * sc &&
+                                (store.data['traces'] as List?)?.isNotEmpty ==
+                                    true)
+                              SizedBox(
+                                width: math.min(w * .16, 206),
+                                child: col([
+                                  CustomPaint(
+                                    size: Size(math.min(w * .16, 206), 52),
+                                    painter: SignalTrace(
+                                      store.data['traces'],
+                                      c.$2 == 'Api',
+                                      c.$5,
+                                    ),
+                                  ),
+                                  small,
+                                  txt(
+                                    '1 menit terakhir',
+                                    size: 12,
+                                    color: muted,
+                                  ),
+                                ]),
+                              ),
+                          ],
+                        ),
                         pad: landscape
                             ? 8
                             : narrowCard
@@ -262,6 +264,24 @@ class Monitor extends StatelessWidget {
           ),
         ],
         spacing,
+        if (t != null)
+          box(
+            flow([
+              Icon(Icons.volume_up_outlined, color: blue, size: 18),
+              txt(
+                'Buzzer ${stale ? 'terakhir: ' : ''}${label(t['outputs']?['buzzer']).toLowerCase()}',
+                size: 13,
+              ),
+              Icon(Icons.toggle_off_outlined, color: blue, size: 18),
+              txt(
+                'Relay ${stale ? 'terakhir: ' : ''}${relay(t['outputs']).toLowerCase()}',
+                size: 13,
+              ),
+              note('Status keluaran firmware; posisi katup tidak terukur.'),
+            ]),
+            pad: 12,
+          ),
+        spacing,
         if (w >= 880 * sc)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -276,17 +296,14 @@ class Monitor extends StatelessWidget {
           gap,
           events,
         ],
+        small,
         flow([
-          action('Buka perangkat', () => go('/perangkat'), icon: Icons.memory),
-          note(
-            !store.operator
-                ? 'Pemantau · hanya baca'
-                : store.stale
-                ? 'Kontrol tidak tersedia'
-                : hasValve(t)
-                ? 'Kontrol katup di halaman perangkat'
-                : store.data['controls']['BUZZER_TEST'] ?? 'Uji meja tersedia',
+          action(
+            'Atur alarm dan katup',
+            () => go('/perangkat?tab=alarm'),
+            icon: Icons.tune_rounded,
           ),
+          action('Buka perangkat', () => go('/perangkat'), icon: Icons.memory),
         ]),
       ]);
     },
@@ -394,7 +411,7 @@ class _Trend extends State<Trend> {
     final info = current == null
         ? loading
               ? 'Memuat grafik…'
-              : error ?? 'Belum ada sampel valid'
+              : error ?? 'Belum ada data yang bisa ditampilkan'
         : '${clock(current['at'])} WIB · ${current['value']} ADC';
     return box(
       col([
@@ -408,30 +425,11 @@ class _Trend extends State<Trend> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (b.maxWidth >= 535 * sc)
+                if (b.maxWidth >= 620 * sc)
                   txt('Tren sensor', size: 19, weight: FontWeight.w700),
-                for (final flame in [false, true])
-                  Semantics(
-                    selected: fire == flame,
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: fire == flame ? tone : muted,
-                        backgroundColor: fire == flame
-                            ? tone.withAlpha(28)
-                            : null,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: minimal ? 4 : 10,
-                        ),
-                        minimumSize: const Size(44, 44),
-                      ),
-                      onPressed: () => select(flame),
-                      child: Text(
-                        flame ? 'Api' : 'Gas',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                SizedBox(width: minimal ? 2 : 8),
+                SensorSwitch(fire, select),
+                if (b.maxWidth < 425 * sc)
+                  const SizedBox(width: double.infinity, height: 0),
                 for (final m in [1, 5, 15])
                   ChoiceChip(
                     padding: EdgeInsets.symmetric(horizontal: minimal ? 2 : 5),
@@ -473,9 +471,10 @@ class _Trend extends State<Trend> {
             );
           },
         ),
+        small,
         if (values.isNotEmpty)
           note(
-            'ADC mentah · Min ${values.reduce(math.min)}   Maks ${values.reduce(math.max)}',
+            'Sinyal $channel  ·  Min ${values.reduce(math.min)}   Maks ${values.reduce(math.max)} ADC',
           ),
         if (error != null && !loading)
           action(
@@ -617,7 +616,7 @@ class _Trend extends State<Trend> {
           if (limit != null)
             flow([
               note(
-                'Ambang $channel $limit ADC · ${fire ? 'arah turun' : 'arah naik'}',
+                'Batas deteksi $channel · $limit ADC atau lebih ${fire ? 'rendah' : 'tinggi'}',
               ),
               action(
                 limits ? 'Sembunyikan ambang' : 'Tampilkan ambang',
@@ -628,9 +627,10 @@ class _Trend extends State<Trend> {
         ],
         note(
           fire
-              ? 'ADC lebih rendah menandakan respons sensor api lebih kuat. Ukuran api tidak diukur.'
-              : 'ADC adalah sinyal sensor gas. Konsentrasi dalam ppm belum dikalibrasi.',
+              ? 'ADC menunjukkan sinyal listrik yang dibaca alat. Angka yang lebih rendah berarti respons sensor lebih kuat. Angka ini tidak menunjukkan ukuran api.'
+              : 'ADC menunjukkan sinyal listrik yang dibaca alat. Angka yang lebih tinggi berarti respons sensor lebih kuat. Kadar gas dalam ppm belum diukur.',
         ),
+
         if (recent.isNotEmpty)
           action(
             table ? 'Tutup tabel' : 'Lihat tabel sampel',
@@ -799,4 +799,53 @@ class Chart extends CustomPainter {
       old.span != span ||
       old.selected != selected ||
       old.points != points;
+}
+
+class SignalTrace extends CustomPainter {
+  final List samples;
+  final bool fire;
+  final Color tone;
+  SignalTrace(this.samples, this.fire, this.tone);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final channel = fire ? 2 : 1;
+    final values = samples.map((s) => s[channel]).whereType<int>();
+    if (values.isEmpty) return;
+    final low = values.reduce(math.min) - 8;
+    final span = values.reduce(math.max) + 8 - low;
+    final end = samples.last[0] as int;
+    final path = Path();
+    final paint = Paint()
+      ..color = tone
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    Offset? last;
+    for (final sample in samples) {
+      final value = sample[channel] as int?;
+      if (value == null) {
+        last = null;
+        continue;
+      }
+      final x =
+          (size.width - 12) * (1 - (end - (sample[0] as int)) / 60000) + 6;
+      final y = (size.height - 12) * (1 - (value - low) / span) + 6;
+      if (last == null || sample[fire ? 4 : 3] == true) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+      last = Offset(x, y);
+    }
+    canvas.drawPath(path, paint);
+    if (last != null) {
+      canvas.drawCircle(last, 6, Paint()..color = tone.withAlpha(50));
+      canvas.drawCircle(last, 3, Paint()..color = tone);
+    }
+  }
+
+  @override
+  bool shouldRepaint(SignalTrace old) =>
+      samples != old.samples || tone != old.tone || fire != old.fire;
 }
