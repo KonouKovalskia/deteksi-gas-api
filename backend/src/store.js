@@ -3,10 +3,19 @@ import { dirname } from 'node:path';
 import { fail } from './errors.js';
 
 export const COMMANDS = ['mute', 'unmute', 'valve_close', 'valve_open', 'buzzer_test', 'calibrate', 'wifi_setup'];
-export const RANGES = { '1m': 60_000, '5m': 300_000, '15m': 900_000 };
+export const RANGES = {
+  '1m': 60_000,
+  '5m': 300_000,
+  '15m': 900_000,
+  '1j': 3_600_000,
+  '6j': 21_600_000,
+  '24j': 86_400_000,
+};
 
 const SAMPLE_WINDOW_MS = 15 * 60_000;
-const MAX_SAMPLES = 600;
+const MAX_SAMPLES = 1000;
+const MAX_BUCKETS = 1500;
+const MAX_POINTS = 480;
 const MAX_EVENTS = 200;
 const iso = (ms) => new Date(ms).toISOString();
 const isBool = (v) => typeof v === 'boolean';
@@ -98,6 +107,7 @@ function normalizeFrame(raw, deviceId) {
   if (raw.fw !== undefined && (typeof raw.fw !== 'string' || raw.fw.length > 24)) fail(400, 'Field fw tidak valid.');
   if (raw.cmdId !== undefined && !isInt(raw.cmdId, 0, 4_294_967_295)) fail(400, 'Field cmdId tidak valid.');
   if (raw.cmdOk !== undefined && !isBool(raw.cmdOk)) fail(400, 'Field cmdOk tidak valid.');
+  if (raw.relayNyala !== undefined && !isBool(raw.relayNyala)) fail(400, 'Field relayNyala tidak valid.');
   if (raw.bahaya !== (raw.adaGas || raw.adaApi)) fail(400, 'Status bahaya tidak konsisten.');
 
   return {
@@ -119,6 +129,7 @@ function normalizeFrame(raw, deviceId) {
     buzzerNyala: raw.buzzerNyala,
     valveTutup: raw.valveTutup,
     valveManual: raw.valveManual,
+    relayNyala: raw.relayNyala === undefined ? !raw.valveTutup : raw.relayNyala,
     uptime: raw.uptime,
     rssi: raw.rssi ?? null,
     ip: raw.ip || '',
@@ -157,6 +168,8 @@ export class Store {
     this.incidents = [];
     this.nextIncidentId = 1;
     this.lastActor = null;
+    this.buckets = [];
+    this.notify = null;
     this.listeners = new Set();
     this.nextEventId = 1;
     this.nextCmdId = Math.max(Math.floor(now() / 1000), 1);
@@ -175,6 +188,7 @@ export class Store {
         this.latest = data.latest || null;
         this.lastSeen = Number.isFinite(data.lastSeen) ? data.lastSeen : 0;
         this.samples = Array.isArray(data.samples) ? data.samples.filter((s) => Number.isFinite(s?.t)) : [];
+        this.buckets = Array.isArray(data.buckets) ? data.buckets.filter((b) => Number.isFinite(b?.t)) : [];
         this.events = Array.isArray(data.events) ? data.events.slice(0, MAX_EVENTS) : [];
         this.lastCommand = data.lastCommand || null;
         this.dangerSince = Number.isFinite(data.dangerSince) ? data.dangerSince : null;
@@ -217,7 +231,7 @@ export class Store {
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
       this.flush();
-    }, 600);
+    }, 2000);
     this.saveTimer.unref?.();
   }
 
@@ -231,6 +245,7 @@ export class Store {
           latest: this.latest,
           lastSeen: this.lastSeen,
           samples: this.samples,
+          buckets: this.buckets,
           events: this.events,
           lastCommand: this.lastCommand,
           dangerSince: this.dangerSince,
@@ -256,15 +271,23 @@ export class Store {
   }
 
   log(type, level, title, detail = '') {
-    this.events.unshift({
+    const event = {
       id: `ev-${this.nextEventId++}`,
       at: iso(this.now()),
       type,
       level,
       title,
       detail,
-    });
+    };
+    this.events.unshift(event);
     if (this.events.length > MAX_EVENTS) this.events.length = MAX_EVENTS;
+    if (this.notify) {
+      try {
+        this.notify(event);
+      } catch (err) {
+        console.error('Notifikasi gagal dikirim:', err?.message || err);
+      }
+    }
   }
 
   resolveCommand(f) {
@@ -458,7 +481,7 @@ export class Store {
     this.online = true;
 
     if (f.gasEnabled || f.flameEnabled) {
-      this.samples.push({
+      const sample = {
         t: now,
         gas: f.gas,
         api: f.api,
@@ -470,7 +493,9 @@ export class Store {
         flameThreshold: f.flameThreshold,
         warmup: f.warmup,
         bahaya: f.bahaya,
-      });
+      };
+      this.samples.push(sample);
+      this.updateBucket(sample);
       const cutoff = now - SAMPLE_WINDOW_MS;
       while (this.samples.length && (this.samples[0].t < cutoff || this.samples.length > MAX_SAMPLES)) {
         this.samples.shift();
@@ -556,25 +581,125 @@ export class Store {
     return { id: this.pending.id, cmd, by, at: iso(now) };
   }
 
+  updateBucket(sample) {
+    const minute = Math.floor(sample.t / 60_000) * 60_000;
+    let bucket = this.buckets[this.buckets.length - 1];
+    if (!bucket || bucket.t !== minute) {
+      bucket = {
+        t: minute,
+        gasSum: 0,
+        gasCount: 0,
+        apiSum: 0,
+        apiCount: 0,
+        deltaSum: 0,
+        deltaCount: 0,
+        gasBaseline: sample.gasBaseline,
+        gasMargin: sample.gasMargin,
+        gasEnabled: sample.gasEnabled,
+        flameEnabled: sample.flameEnabled,
+        flameThreshold: sample.flameThreshold,
+        warmup: true,
+        bahaya: false,
+      };
+      this.buckets.push(bucket);
+      if (this.buckets.length > MAX_BUCKETS) this.buckets.shift();
+    }
+    bucket.gasSum += sample.gas;
+    bucket.gasCount += 1;
+    bucket.apiSum += sample.api;
+    bucket.apiCount += 1;
+    bucket.deltaSum += sample.gasDelta;
+    bucket.deltaCount += 1;
+    bucket.gasBaseline = sample.gasBaseline;
+    bucket.gasMargin = sample.gasMargin;
+    bucket.gasEnabled = sample.gasEnabled;
+    bucket.flameEnabled = sample.flameEnabled;
+    bucket.flameThreshold = sample.flameThreshold;
+    if (sample.bahaya) bucket.bahaya = true;
+    if (!sample.warmup) bucket.warmup = false;
+  }
+
+  samplePoint(sample) {
+    return {
+      at: iso(sample.t),
+      gas: sample.gas,
+      api: sample.api,
+      gasDelta: sample.gasDelta,
+      gasBaseline: sample.gasBaseline,
+      gasMargin: sample.gasMargin,
+      gasEnabled: sample.gasEnabled,
+      flameEnabled: sample.flameEnabled,
+      flameThreshold: sample.flameThreshold,
+      warmup: sample.warmup,
+      bahaya: sample.bahaya,
+    };
+  }
+
+  downsample(points, max = MAX_POINTS) {
+    if (points.length <= max) return points;
+    const out = [];
+    const step = points.length / max;
+    for (let i = 0; i < max; i += 1) {
+      const start = Math.floor(i * step);
+      const end = Math.min(points.length, Math.max(start + 1, Math.floor((i + 1) * step)));
+      const slice = points.slice(start, end);
+      const last = slice[slice.length - 1];
+      let gas = 0;
+      let api = 0;
+      let gasDelta = 0;
+      let bahaya = false;
+      let gasMax = -Infinity;
+      let apiMin = Infinity;
+      for (const p of slice) {
+        gas += p.gas;
+        api += p.api;
+        gasDelta += p.gasDelta;
+        if (p.bahaya) bahaya = true;
+        if (p.gas > gasMax) gasMax = p.gas;
+        if (p.api < apiMin) apiMin = p.api;
+      }
+      out.push({
+        ...last,
+        gas: Math.round(gasMax),
+        api: Math.round(apiMin),
+        gasDelta: Math.round(Math.max(...slice.map((p) => p.gasDelta))),
+        bahaya,
+      });
+    }
+    return out;
+  }
+
   getSamples(range) {
     const span = RANGES[range];
     if (!span) fail(400, 'Rentang waktu tidak dikenal.');
-    const cutoff = this.now() - span;
-    return this.samples
-      .filter((s) => s.t >= cutoff)
-      .map((s) => ({
-        at: iso(s.t),
-        gas: s.gas,
-        api: s.api,
-        gasDelta: s.gasDelta,
-        gasBaseline: s.gasBaseline,
-        gasMargin: s.gasMargin,
-        gasEnabled: s.gasEnabled,
-        flameEnabled: s.flameEnabled,
-        flameThreshold: s.flameThreshold,
-        warmup: s.warmup,
-        bahaya: s.bahaya,
-      }));
+    const now = this.now();
+    const cutoff = now - span;
+    if (span <= SAMPLE_WINDOW_MS) {
+      const points = this.samples.filter((s) => s.t >= cutoff).map((s) => this.samplePoint(s));
+      return this.downsample(points);
+    }
+    const rawCutoff = now - SAMPLE_WINDOW_MS;
+    const archived = this.buckets
+      .filter((b) => b.t + 60_000 <= rawCutoff && b.t >= cutoff && b.gasCount > 0)
+      .map((b) =>
+        this.samplePoint({
+          t: b.t + 30_000,
+          gas: Math.round(b.gasSum / b.gasCount),
+          api: Math.round(b.apiSum / b.apiCount),
+          gasDelta: Math.round(b.deltaSum / b.deltaCount),
+          gasBaseline: b.gasBaseline,
+          gasMargin: b.gasMargin,
+          gasEnabled: b.gasEnabled,
+          flameEnabled: b.flameEnabled,
+          flameThreshold: b.flameThreshold,
+          warmup: b.warmup,
+          bahaya: b.bahaya,
+        }),
+      );
+    const raw = this.samples
+      .filter((s) => s.t >= Math.max(cutoff, rawCutoff))
+      .map((s) => this.samplePoint(s));
+    return this.downsample([...archived, ...raw]);
   }
 
   formatIncident(incident) {

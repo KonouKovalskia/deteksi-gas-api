@@ -5,8 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#141719">
   <meta name="description" content="LPG Guard — panel pemantau gas dan api ESP32.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="LPG Guard">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>LPG Guard</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <script src="/theme-boot.js"></script>
   <link rel="stylesheet" href="/styles.css">
@@ -203,7 +208,7 @@
                 </div>
                 <div class="step-item">
                   <span class="step-num">2</span>
-                  <div><strong>Sambungkan HP</strong><small>Pilih Wi-Fi <span class="code-inline">LPG-Guard-Setup</span>, lalu buka <span class="code-inline">192.168.4.1</span>.</small></div>
+                  <div><strong>Sambungkan HP</strong><small>Pilih Wi-Fi <span class="code-inline">LPG-Guard-Setup</span>, lalu buka <span class="code-inline">lpg.guard</span> (otomatis muncul).</small></div>
                 </div>
                 <div class="step-item">
                   <span class="step-num">3</span>
@@ -246,41 +251,83 @@
                 </article>
 
                 <div class="sensor-grid">
-                  <article class="card sensor-card" id="gas-card">
+                  <article class="card sensor-card gauge-card" id="gas-card">
                     <div class="card-head">
                       <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-gas"/></svg></span> Gas · MQ-2</span>
                       <span class="tag" id="gas-badge">—</span>
                     </div>
-                    <div class="sensor-main">
-                      <span class="sensor-value" id="gas-value">—</span>
-                      <span class="sensor-unit" id="gas-unit">ADC di atas baseline</span>
-                    </div>
-                    <div class="meter">
-                      <div class="meter-track">
-                        <div class="meter-fill" id="gas-fill"></div>
-                        <div class="meter-mark" id="gas-mark"></div>
+                    <div class="gauge-stage">
+                      <svg class="gauge" id="gas-gauge" viewBox="0 0 280 176" role="img" aria-label="Speedometer kadar gas">
+                        <defs>
+                          <radialGradient id="gas-plate" cx="50%" cy="62%" r="58%">
+                            <stop offset="0%" class="gauge-plate-a"/>
+                            <stop offset="100%" class="gauge-plate-b"/>
+                          </radialGradient>
+                          <linearGradient id="gas-grad" x1="34" y1="166" x2="246" y2="36" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" class="gauge-grad-a"/>
+                            <stop offset="100%" class="gauge-grad-b"/>
+                          </linearGradient>
+                        </defs>
+                        <circle class="gauge-glow" cx="140" cy="114" r="120" fill="url(#gas-plate)"/>
+                        <path class="gauge-ring" d="M 51.67 165 A 102 102 0 1 1 228.33 165"/>
+                        <path class="gauge-zone gauge-zone-warn"/>
+                        <path class="gauge-zone gauge-zone-danger"/>
+                        <g class="gauge-ticks"></g>
+                        <path class="gauge-track" d="M 62.06 159 A 90 90 0 1 1 217.94 159"/>
+                        <path class="gauge-fill" d="M 62.06 159 A 90 90 0 1 1 217.94 159"/>
+                        <g class="gauge-mark"><line/><circle r="3.6"/></g>
+                        <g transform="translate(140 114)">
+                          <g class="gauge-needle"><polygon points="0,-82 4.5,4 0,18 -4.5,4"/></g>
+                          <circle class="gauge-hub" r="13.5"/>
+                          <circle class="gauge-hub-core" r="5.5"/>
+                        </g>
+                      </svg>
+                      <div class="gauge-readout">
+                        <span class="gauge-value" id="gas-value">—</span>
+                        <span class="gauge-unit" id="gas-unit">ADC di atas baseline</span>
                       </div>
-                      <div class="meter-scale"><span>0</span><span id="gas-threshold-label">Ambang</span><span id="gas-max-label">—</span></div>
                     </div>
+                    <div class="gauge-legend"><span>0</span><span id="gas-threshold-label">Ambang</span><span id="gas-max-label">—</span></div>
                     <p class="sensor-foot" id="gas-foot">Menunggu data perangkat.</p>
                   </article>
 
-                  <article class="card sensor-card" id="api-card">
+                  <article class="card sensor-card gauge-card" id="api-card">
                     <div class="card-head">
                       <span class="eyebrow"><span class="eyebrow-ico tone-coral"><svg><use href="#i-flame"/></svg></span> Api · KY-026</span>
                       <span class="tag" id="api-badge">—</span>
                     </div>
-                    <div class="sensor-main">
-                      <span class="sensor-value" id="api-value">—</span>
-                      <span class="sensor-unit" id="api-unit">ADC</span>
-                    </div>
-                    <div class="meter">
-                      <div class="meter-track">
-                        <div class="meter-fill" id="api-fill"></div>
-                        <div class="meter-mark" id="api-mark"></div>
+                    <div class="gauge-stage">
+                      <svg class="gauge" id="api-gauge" viewBox="0 0 280 176" role="img" aria-label="Speedometer intensitas api">
+                        <defs>
+                          <radialGradient id="api-plate" cx="50%" cy="62%" r="58%">
+                            <stop offset="0%" class="gauge-plate-a"/>
+                            <stop offset="100%" class="gauge-plate-b"/>
+                          </radialGradient>
+                          <linearGradient id="api-grad" x1="34" y1="166" x2="246" y2="36" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" class="gauge-grad-fire-a"/>
+                            <stop offset="100%" class="gauge-grad-fire-b"/>
+                          </linearGradient>
+                        </defs>
+                        <circle class="gauge-glow" cx="140" cy="114" r="120" fill="url(#api-plate)"/>
+                        <path class="gauge-ring" d="M 51.67 165 A 102 102 0 1 1 228.33 165"/>
+                        <path class="gauge-zone gauge-zone-warn"/>
+                        <path class="gauge-zone gauge-zone-danger"/>
+                        <g class="gauge-ticks"></g>
+                        <path class="gauge-track" d="M 62.06 159 A 90 90 0 1 1 217.94 159"/>
+                        <path class="gauge-fill" d="M 62.06 159 A 90 90 0 1 1 217.94 159"/>
+                        <g class="gauge-mark"><line/><circle r="3.6"/></g>
+                        <g transform="translate(140 114)">
+                          <g class="gauge-needle"><polygon points="0,-82 4.5,4 0,18 -4.5,4"/></g>
+                          <circle class="gauge-hub" r="13.5"/>
+                          <circle class="gauge-hub-core" r="5.5"/>
+                        </g>
+                      </svg>
+                      <div class="gauge-readout">
+                        <span class="gauge-value" id="api-value">—</span>
+                        <span class="gauge-unit" id="api-unit">ADC</span>
                       </div>
-                      <div class="meter-scale"><span>0</span><span id="api-threshold-label">Batas</span><span>4095</span></div>
                     </div>
+                    <div class="gauge-legend"><span>Aman</span><span id="api-threshold-label">Batas</span><span>Api</span></div>
                     <p class="sensor-foot" id="api-foot">Menunggu data perangkat.</p>
                   </article>
                 </div>
@@ -305,6 +352,9 @@
                           <button type="button" class="seg" data-range="1m" role="tab" aria-selected="false">1 mnt</button>
                           <button type="button" class="seg is-active" data-range="5m" role="tab" aria-selected="true">5 mnt</button>
                           <button type="button" class="seg" data-range="15m" role="tab" aria-selected="false">15 mnt</button>
+                          <button type="button" class="seg" data-range="1j" role="tab" aria-selected="false">1 jam</button>
+                          <button type="button" class="seg" data-range="6j" role="tab" aria-selected="false">6 jam</button>
+                          <button type="button" class="seg" data-range="24j" role="tab" aria-selected="false">24 jam</button>
                         </div>
                       </div>
                     </div>
@@ -496,7 +546,7 @@
                 </div>
                 <div class="step-item">
                   <span class="step-num">2</span>
-                  <div><strong>Buka halaman pengaturan</strong><small>Di browser HP buka <span class="code-inline">http://192.168.4.1</span>.</small></div>
+                  <div><strong>Buka halaman pengaturan</strong><small>Biasanya terbuka otomatis. Jika tidak, buka <span class="code-inline">http://lpg.guard</span> atau <span class="code-inline">http://192.168.4.1</span>.</small></div>
                 </div>
                 <div class="step-item">
                   <span class="step-num">3</span>
@@ -527,6 +577,7 @@
                   <div class="info-row"><dt>Alamat IP</dt><dd id="info-ip">—</dd></div>
                   <div class="info-row"><dt>Jaringan Wi-Fi</dt><dd id="info-ssid">—</dd></div>
                   <div class="info-row"><dt>Sinyal Wi-Fi</dt><dd id="info-rssi">—</dd></div>
+                  <div class="info-row"><dt>Status relay (GPIO27)</dt><dd id="info-relay">—</dd></div>
                   <div class="info-row"><dt>Data terakhir</dt><dd id="info-last">—</dd></div>
                   <div class="info-row"><dt>Sumber data</dt><dd id="info-source">—</dd></div>
                 </dl>
@@ -687,6 +738,23 @@
                   </div>
                 </article>
 
+                <article class="card push-card" id="push-card">
+                  <div class="card-head">
+                    <div>
+                      <span class="eyebrow"><span class="eyebrow-ico tone-coral"><svg><use href="#i-bell"/></svg></span> Notifikasi HP</span>
+                      <h2 class="card-title">Pemberitahuan Android &amp; iPhone</h2>
+                    </div>
+                    <span class="tag" id="push-badge">Memeriksa…</span>
+                  </div>
+                  <p class="card-text">Terima notifikasi saat bahaya, buzzer dimatikan, atau katup berubah—walau dashboard sedang ditutup.</p>
+                  <div class="push-actions">
+                    <button type="button" class="btn btn-accent btn-sm" id="push-enable-btn"><svg><use href="#i-bell"/></svg><span>Aktifkan di HP ini</span></button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="push-test-btn" disabled><svg><use href="#i-zap"/></svg><span>Kirim notif uji</span></button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="push-disable-btn" disabled><span>Matikan</span></button>
+                  </div>
+                  <p class="control-note" id="push-note">Memeriksa dukungan notifikasi…</p>
+                </article>
+
                 <article class="card export-card">
                   <div class="card-head">
                     <div>
@@ -713,7 +781,7 @@
                   </div>
                   <ol class="guide-list">
                     <li><span class="guide-num">1</span><div><strong>Ambang gas.</strong> Alarm aktif bila kenaikan ADC melebihi <span class="mono-inline" id="info-page-gas-margin">—</span> dari baseline. Alarm berhenti setelah pembacaan turun dan stabil.</div></li>
-                    <li><span class="guide-num">2</span><div><strong>Ambang api.</strong> <span class="mono-inline" id="info-page-flame">—</span>. Jika sensor api belum dipasang, set <span class="code-inline">PAKAI_SENSOR_API = false</span> di firmware.</div></li>
+                    <li><span class="guide-num">2</span><div><strong>Sensor api plug-and-play.</strong> Pasang KY-026 ke GPIO32 (VCC 3V3, GND, AO)—otomatis terdeteksi tanpa ubah firmware. Saat tidak terpasang, pin ditarik aman sehingga tidak alarm palsu. Batas: <span class="mono-inline" id="info-page-flame">—</span>.</div></li>
                     <li><span class="guide-num">3</span><div><strong>Buzzer.</strong> Gas berbunyi cepat <em>tititititi</em>, api berbunyi panjang <em>tiiitt tiiitt</em>. Tombol Matikan Buzzer membisukan suara untuk kejadian itu; kejadian baru berbunyi lagi.</div></li>
                     <li><span class="guide-num">4</span><div><strong>Katup.</strong> Relay menutup otomatis saat bahaya. Setelah aman, katup membuka otomatis kecuali sebelumnya ditutup manual.</div></li>
                   </ol>

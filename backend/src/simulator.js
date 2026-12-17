@@ -117,6 +117,7 @@ export function createDemoSimulator(store, { auto = true, intervalMs = 800 } = {
       buzzerNyala,
       valveTutup,
       valveManual,
+      relayNyala: !valveTutup,
       uptime: Math.floor((now - startedAt) / 1000),
       rssi: -52,
       ip: '127.0.0.1',
@@ -160,7 +161,7 @@ export function createDemoSimulator(store, { auto = true, intervalMs = 800 } = {
     for (let i = 0; i <= 140; i += 1) {
       const t = start + i * 2000;
       const noise = Math.round(Math.sin(i * 0.55) * 10 + Math.cos(i * 1.3) * 6);
-      store.samples.push({
+      const seeded = {
         t,
         gas: 900 + noise,
         api: 4095 - Math.round(Math.abs(noise) / 2),
@@ -172,7 +173,9 @@ export function createDemoSimulator(store, { auto = true, intervalMs = 800 } = {
         flameThreshold: 1500,
         warmup: false,
         bahaya: false,
-      });
+      };
+      store.samples.push(seeded);
+      if (typeof store.updateBucket === 'function') store.updateBucket(seeded);
     }
   }
 

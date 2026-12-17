@@ -1,7 +1,14 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-const RANGE_MS = { '1m': 60_000, '5m': 300_000, '15m': 900_000 };
+const RANGE_MS = {
+  '1m': 60_000,
+  '5m': 300_000,
+  '15m': 900_000,
+  '1j': 3_600_000,
+  '6j': 21_600_000,
+  '24j': 86_400_000,
+};
 const SAMPLE_WINDOW_MS = 15 * 60_000;
 const CMD_LABELS = {
   mute: 'Matikan buzzer',
@@ -36,6 +43,7 @@ let meta = null;
 let session = null;
 let state = null;
 let samples = [];
+let rangeSamples = null;
 let lastSampleStamp = null;
 let serverOffset = 0;
 let lastReceivedLocal = null;
@@ -531,6 +539,262 @@ async function shareStatus() {
   }
 }
 
+/* ---------- Notifikasi HP (Web Push) ---------- */
+let pushUiBusy = false;
+
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) output[i] = raw.charCodeAt(i);
+  return output;
+}
+
+async function registerGuardWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return null;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    return reg;
+  } catch {
+    return null;
+  }
+}
+
+function bufferToBase64Url(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function isIOSDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function isStandaloneMode() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function subscriptionMatchesKey(sub, publicKey) {
+  try {
+    const raw = sub?.options?.applicationServerKey;
+    if (!raw) return true;
+    return bufferToBase64Url(raw) === publicKey;
+  } catch {
+    return true;
+  }
+}
+
+// Sinkron ulang langganan ke server (server Render bisa restart / ganti kunci VAPID).
+async function syncPushSubscription() {
+  if (!pushSupported() || !window.isSecureContext || Notification.permission !== 'granted') return;
+  try {
+    const info = await api('/api/push/key');
+    if (!info?.enabled) return;
+    let reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg) {
+      reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+    }
+    let sub = await reg.pushManager.getSubscription();
+    let changed = false;
+    if (sub && !subscriptionMatchesKey(sub, info.publicKey)) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+      changed = true;
+    }
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(info.publicKey),
+      });
+      changed = true;
+    }
+    if (changed || info.mine === 0) {
+      await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+    }
+  } catch {
+    // dicoba lagi saat halaman Info dibuka
+  }
+}
+
+async function refreshPushUI() {
+  const badge = $('#push-badge');
+  if (!badge || !session) return;
+  const supported = pushSupported();
+  const secure = window.isSecureContext;
+  const ios = isIOSDevice();
+  const standalone = isStandaloneMode();
+  let info = null;
+  try {
+    info = await api('/api/push/key');
+  } catch {
+    info = null;
+  }
+  let sub = null;
+  if (supported && secure) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration('/');
+      sub = reg ? await reg.pushManager.getSubscription() : null;
+    } catch {
+      sub = null;
+    }
+  }
+  if (sub && info?.enabled && Notification.permission === 'granted') {
+    try {
+      let needsSync = false;
+      if (!subscriptionMatchesKey(sub, info.publicKey)) {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        await sub.unsubscribe().catch(() => {});
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(info.publicKey),
+        });
+        needsSync = true;
+      }
+      if (needsSync || info.mine === 0) {
+        await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+        info = await api('/api/push/key');
+      }
+    } catch {
+      // status lokal tetap ditampilkan; sinkron dicoba lagi nanti
+    }
+  }
+  const permission = supported ? Notification.permission : 'unsupported';
+  let text = 'Belum aktif';
+  let tone = '';
+  let note = '';
+  let canEnable = false;
+  if (!secure) {
+    text = 'Butuh HTTPS';
+    tone = 'amber';
+    note = 'Notifikasi HP hanya aktif lewat HTTPS (dashboard Render) atau localhost.';
+  } else if (!supported) {
+    text = 'Tidak didukung';
+    note = 'Browser ini belum mendukung Web Push. Gunakan Chrome (Android) atau Safari iOS 16.4+ lalu pasang ke Layar Utama.';
+  } else if (ios && !standalone) {
+    text = 'Pasang ke Layar Utama';
+    tone = 'amber';
+    note = 'Di iPhone/iPad: buka dashboard lewat Safari → tombol Bagikan → Tambah ke Layar Utama. Buka ikon LPG Guard dari Layar Utama, lalu aktifkan notifikasi di sini.';
+  } else if (permission === 'denied') {
+    text = 'Izin diblokir';
+    tone = 'coral';
+    note = 'Izin notifikasi diblokir. Buka pengaturan situs di browser → Notifikasi → Izinkan, lalu muat ulang halaman.';
+  } else if (sub && info?.enabled) {
+    text = 'Aktif di perangkat ini';
+    tone = 'mint';
+    note = `Notifikasi aktif untuk akun ${session.name}. Anda akan mendapat pemberitahuan saat bahaya atau ada perubahan penting.`;
+  } else if (!info?.enabled) {
+    text = 'Server belum siap';
+    tone = 'coral';
+    note = 'Server belum mengonfigurasi kunci push. Coba muat ulang beberapa saat lagi.';
+  } else {
+    canEnable = true;
+    text = permission === 'granted' ? 'Siap diaktifkan' : 'Belum aktif';
+    tone = permission === 'granted' ? 'amber' : '';
+    note = 'Android (Chrome): tekan “Aktifkan di HP ini”. iPhone: buka lewat Safari → Bagikan → Tambah ke Layar Utama, buka dari ikonnya, lalu aktifkan di sini.';
+  }
+  setTag(badge, text, tone);
+  $('#push-note').textContent = note;
+  const enableBtn = $('#push-enable-btn');
+  const testBtn = $('#push-test-btn');
+  const disableBtn = $('#push-disable-btn');
+  if (enableBtn) enableBtn.disabled = !(canEnable && info?.enabled && !pushUiBusy);
+  if (testBtn) testBtn.disabled = !(sub && info?.enabled && !pushUiBusy);
+  if (disableBtn) disableBtn.disabled = !(sub || (info?.mine > 0)) || pushUiBusy;
+}
+
+async function enablePush() {
+  if (pushUiBusy) return;
+  if (!window.isSecureContext) {
+    toast('Notifikasi HP butuh HTTPS (buka dashboard Render).', 'error');
+    return;
+  }
+  if (!pushSupported()) {
+    toast('Browser ini belum mendukung notifikasi push.', 'error');
+    return;
+  }
+  if (isIOSDevice() && !isStandaloneMode()) {
+    toast('Di iPhone/iPad: pasang dulu lewat Safari → Bagikan → Tambah ke Layar Utama, lalu buka dari ikonnya.', 'info', 7500);
+    return;
+  }
+  pushUiBusy = true;
+  const enableBtn = $('#push-enable-btn');
+  if (enableBtn) enableBtn.disabled = true;
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      toast('Izin notifikasi tidak diberikan.', 'error');
+      return;
+    }
+    const reg = await registerGuardWorker();
+    if (!reg) throw new Error('Service worker gagal didaftarkan.');
+    const info = await api('/api/push/key');
+    if (!info.enabled) throw new Error('Server belum siap untuk notifikasi push.');
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !subscriptionMatchesKey(sub, info.publicKey)) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(info.publicKey),
+      });
+    }
+    await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+    toast('Notifikasi HP aktif di perangkat ini.', 'success');
+  } catch (err) {
+    toast(err.message || 'Gagal mengaktifkan notifikasi.', 'error');
+  } finally {
+    pushUiBusy = false;
+    await refreshPushUI();
+  }
+}
+
+async function disablePush() {
+  if (pushUiBusy) return;
+  pushUiBusy = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (sub) {
+      try {
+        await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } });
+      } catch {
+        // tetap lanjut unsubscribe lokal
+      }
+      await sub.unsubscribe().catch(() => {});
+    }
+    toast('Notifikasi dimatikan di perangkat ini.', 'info');
+  } catch (err) {
+    toast(err.message || 'Gagal mematikan notifikasi.', 'error');
+  } finally {
+    pushUiBusy = false;
+    await refreshPushUI();
+  }
+}
+
+async function testPush() {
+  if (pushUiBusy) return;
+  pushUiBusy = true;
+  try {
+    const res = await api('/api/push/test', { method: 'POST' });
+    toast(`Notifikasi uji dikirim ke ${res.sent} perangkat.`, 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    pushUiBusy = false;
+    await refreshPushUI();
+  }
+}
+
 /* ---------- API ---------- */
 async function api(path, options = {}) {
   const init = { method: options.method || 'GET', headers: {}, credentials: 'same-origin' };
@@ -658,6 +922,7 @@ async function enterApp() {
   }
   await fetchSamples();
   openStream();
+  syncPushSubscription();
   switchTab('monitor');
   renderAll();
   requestAnimationFrame(() => {
@@ -750,7 +1015,14 @@ function applyState(snap) {
       if (!samples.length || samples[samples.length - 1].t < point.t) {
         samples.push(point);
         const cutoff = nowServer() - SAMPLE_WINDOW_MS - 5000;
-        while (samples.length > 1 && (samples[0].t < cutoff || samples.length > 700)) samples.shift();
+        while (samples.length > 1 && (samples[0].t < cutoff || samples.length > 1000)) samples.shift();
+        if (rangeSamples) {
+          if (!rangeSamples.length || rangeSamples[rangeSamples.length - 1].t < point.t) {
+            rangeSamples.push(point);
+            const longCutoff = nowServer() - RANGE_MS[chartRange] - 5000;
+            while (rangeSamples.length > 600 || (rangeSamples.length > 1 && rangeSamples[0].t < longCutoff)) rangeSamples.shift();
+          }
+        }
       }
     }
     lastSampleStamp = tm.receivedAt;
@@ -773,7 +1045,7 @@ function checkCommandToast(snap) {
       toast(`${label} berhasil.`, 'success');
       if (cmd === 'wifi_setup') {
         setTimeout(() => {
-          toast('Sambungkan HP ke Wi-Fi LPG-Guard-Setup lalu buka http://192.168.4.1 untuk memilih Wi-Fi.', 'info', 7000);
+          toast('Sambungkan HP ke Wi-Fi LPG-Guard-Setup—halaman setup biasanya terbuka otomatis di http://lpg.guard.', 'info', 7000);
         }, 1200);
       }
     } else if (last.timeout) {
@@ -801,8 +1073,33 @@ async function fetchSamples() {
     }
     lastSampleStamp = tm?.receivedAt || null;
     if (activeTab === 'monitor') renderChart();
+    if (RANGE_MS[chartRange] > SAMPLE_WINDOW_MS) loadRangeSamples();
   } catch {
     // grafik akan terisi dari SSE
+  }
+}
+
+async function loadRangeSamples() {
+  const rangeMs = RANGE_MS[chartRange];
+  if (rangeMs <= SAMPLE_WINDOW_MS) {
+    rangeSamples = null;
+    renderChart();
+    return;
+  }
+  try {
+    const data = await api(`/api/samples?range=${chartRange}`);
+    let list = (data.samples || []).map((p) => ({ ...p, t: Date.parse(p.at) }));
+    const tm = state?.telemetry;
+    if (tm && tm.receivedAt && (tm.gasEnabled || tm.flameEnabled)) {
+      const point = makeSample(tm);
+      if (!list.length || list[list.length - 1].t < point.t) list.push(point);
+    }
+    const cutoff = nowServer() - rangeMs - 5000;
+    list = list.filter((p) => p.t >= cutoff);
+    rangeSamples = list.slice(-600);
+    if (activeTab === 'monitor') renderChart();
+  } catch (err) {
+    toast(err.message, 'error');
   }
 }
 
@@ -903,7 +1200,7 @@ function renderHero() {
       pillIcon = 'i-alert';
       pillText = `Terakhir: ${causeShort(t)} terdeteksi`;
     } else if (wifiSetupActive()) {
-      desc = 'ESP32 sedang berada di mode atur Wi-Fi. Sambungkan HP ke hotspot LPG-Guard-Setup lalu buka 192.168.4.1.';
+      desc = 'ESP32 sedang berada di mode atur Wi-Fi. Sambungkan HP ke hotspot LPG-Guard-Setup; halaman setup terbuka otomatis di lpg.guard.';
       pillIcon = 'i-wifi';
       pillText = 'Mode atur Wi-Fi aktif';
     } else {
@@ -1024,7 +1321,7 @@ function renderNotice() {
     if (wifiSetupActive()) {
       tone = 'sky';
       title = 'Mode atur Wi-Fi sedang aktif';
-      detail = 'Sambungkan HP ke Wi-Fi LPG-Guard-Setup, lalu buka http://192.168.4.1. Pilih Wi-Fi rumah, masukkan sandi dan KUNCI_ALAT, lalu simpan. ESP32 restart dan online otomatis.';
+      detail = 'Sambungkan HP ke Wi-Fi LPG-Guard-Setup—halaman setup biasanya terbuka otomatis di http://lpg.guard (cadangan: http://192.168.4.1). Pilih Wi-Fi/hotspot HP 2,4 GHz, masukkan sandi dan KUNCI_ALAT, lalu simpan. ESP32 restart dan online otomatis.';
       actionLabel = 'Lihat panduan Wi-Fi';
       actionType = 'wifi_guide';
     } else {
@@ -1048,7 +1345,7 @@ function renderNotice() {
   } else if (kind === 'never') {
     tone = 'sky';
     title = 'Menunggu perangkat terhubung';
-    detail = 'Nyalakan ESP32. Jika Wi-Fi belum diatur, sambungkan HP ke hotspot LPG-Guard-Setup lalu buka http://192.168.4.1.';
+    detail = 'Nyalakan ESP32. Jika Wi-Fi belum diatur, sambungkan HP ke hotspot LPG-Guard-Setup—halaman setup terbuka otomatis di http://lpg.guard.';
     actionLabel = 'Lihat langkah koneksi';
     actionType = 'wifi_guide';
   }
@@ -1120,12 +1417,101 @@ function renderSummary() {
       setTile('tile-gas', val, online ? `Baseline ${t.gasBaseline}` : 'Data terakhir', online ? (t.adaGas ? 'danger' : 'ok') : 'stale');
     }
 
-    if (!t.flameEnabled) setTile('tile-api', 'OFF', 'Belum terpasang', 'neutral');
+    if (!t.flameEnabled) setTile('tile-api', '—', 'Menunggu sensor', 'neutral');
     else setTile('tile-api', String(t.api), online ? `Batas < ${t.flameThreshold}` : 'Data terakhir', online ? (t.adaApi ? 'danger' : 'ok') : 'stale');
   }
 }
 
-/* ---------- Render: sensors ---------- */
+/* ---------- Render: sensors (speedometer gauge) ---------- */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const GAUGE = {
+  cx: 140,
+  cy: 114,
+  start: 150,
+  sweep: 240,
+  len: 2 * Math.PI * 90 * (240 / 360),
+};
+
+function gaugePoint(r, angle) {
+  const rad = (angle * Math.PI) / 180;
+  return [GAUGE.cx + r * Math.cos(rad), GAUGE.cy + r * Math.sin(rad)];
+}
+
+function gaugeArc(r, from, to) {
+  if (to - from < 0.5) return '';
+  const [x1, y1] = gaugePoint(r, from);
+  const [x2, y2] = gaugePoint(r, to);
+  const large = to - from > 180 ? 1 : 0;
+  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+}
+
+function ensureGaugeTicks(svg) {
+  if (svg.dataset.ticks === '1') return;
+  const host = svg.querySelector('.gauge-ticks');
+  if (!host) return;
+  for (let i = 0; i <= 24; i += 1) {
+    const major = i % 2 === 0;
+    const angle = GAUGE.start + (i / 24) * GAUGE.sweep;
+    const [x1, y1] = gaugePoint(major ? 70 : 74.5, angle);
+    const [x2, y2] = gaugePoint(80, angle);
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', x1.toFixed(2));
+    line.setAttribute('y1', y1.toFixed(2));
+    line.setAttribute('x2', x2.toFixed(2));
+    line.setAttribute('y2', y2.toFixed(2));
+    line.setAttribute('class', major ? 'gauge-tick is-major' : 'gauge-tick');
+    host.append(line);
+  }
+  svg.dataset.ticks = '1';
+}
+
+function updateGauge(prefix, { ratio = 0, thresholdRatio = null, warnFrom = null } = {}) {
+  const svg = $(`#${prefix}-gauge`);
+  if (!svg) return;
+  ensureGaugeTicks(svg);
+  const r = clamp(ratio, 0, 1);
+  const fill = svg.querySelector('.gauge-fill');
+  if (fill) {
+    fill.style.strokeDasharray = GAUGE.len.toFixed(2);
+    fill.style.strokeDashoffset = (GAUGE.len * (1 - r)).toFixed(2);
+  }
+  const needle = svg.querySelector('.gauge-needle');
+  if (needle) needle.style.transform = `rotate(${(r * GAUGE.sweep - 120).toFixed(2)}deg)`;
+
+  const warn = svg.querySelector('.gauge-zone-warn');
+  const danger = svg.querySelector('.gauge-zone-danger');
+  const mark = svg.querySelector('.gauge-mark');
+  if (thresholdRatio == null) {
+    if (warn) warn.setAttribute('d', '');
+    if (danger) danger.setAttribute('d', '');
+    if (mark) mark.style.opacity = '0';
+    return;
+  }
+  const th = clamp(thresholdRatio, 0, 1);
+  const thAngle = GAUGE.start + th * GAUGE.sweep;
+  if (danger) danger.setAttribute('d', gaugeArc(102, thAngle, GAUGE.start + GAUGE.sweep));
+  const warnRatio = warnFrom == null ? Math.max(0, th - 0.12) : clamp(warnFrom, 0, th);
+  if (warn) warn.setAttribute('d', gaugeArc(102, GAUGE.start + warnRatio * GAUGE.sweep, thAngle));
+  if (mark) {
+    mark.style.opacity = '1';
+    const [x1, y1] = gaugePoint(82, thAngle);
+    const [x2, y2] = gaugePoint(98, thAngle);
+    const [dx, dy] = gaugePoint(102, thAngle);
+    const line = mark.querySelector('line');
+    if (line) {
+      line.setAttribute('x1', x1.toFixed(2));
+      line.setAttribute('y1', y1.toFixed(2));
+      line.setAttribute('x2', x2.toFixed(2));
+      line.setAttribute('y2', y2.toFixed(2));
+    }
+    const dot = mark.querySelector('circle');
+    if (dot) {
+      dot.setAttribute('cx', dx.toFixed(2));
+      dot.setAttribute('cy', dy.toFixed(2));
+    }
+  }
+}
+
 function renderSensors() {
   const t = state.telemetry;
   const online = !!state.device?.online;
@@ -1138,33 +1524,37 @@ function renderSensors() {
   gasCard.classList.toggle('is-warmup', !!t && t.gasEnabled && t.warmup && !t.adaGas);
   gasCard.classList.toggle('is-warn', !!t && t.gasEnabled && online && t.warmup && !t.adaGas);
   gasCard.classList.toggle('is-stale', !!t && !online);
+  const gasMax = Math.max(1, (t?.gasMargin || 150) * 2);
   if (!t) {
     setTag($('#gas-badge'), '—');
     $('#gas-value').textContent = '—';
     $('#gas-unit').textContent = 'ADC di atas baseline';
     $('#gas-foot').textContent = 'Menunggu data perangkat.';
-  } else if (!t.gasEnabled) {
-    setTag($('#gas-badge'), 'Nonaktif');
-    $('#gas-value').textContent = '—';
-    $('#gas-unit').textContent = 'Sensor dinonaktifkan';
-    $('#gas-foot').textContent = 'Sensor gas dinonaktifkan di firmware (PAKAI_SENSOR_GAS = false).';
-  } else if (online && t.warmup && !t.adaGas) {
-    setTag($('#gas-badge'), 'Pemanasan', 'amber');
-    $('#gas-value').textContent = String(Math.max(0, t.warmupLeft || 0));
-    $('#gas-unit').textContent = 'detik pemanasan';
-    $('#gas-foot').textContent = `Pembacaan ${t.gas} ADC · baseline dihitung setelah pemanasan selesai.`;
+    updateGauge('gas', { ratio: 0 });
   } else {
-    setTag($('#gas-badge'), t.adaGas ? 'Terdeteksi' : online ? 'Aman' : 'Data lama', t.adaGas ? 'coral' : online ? 'mint' : '');
-    $('#gas-value').textContent = `${t.gasDelta >= 0 ? '+' : ''}${t.gasDelta}`;
-    $('#gas-unit').textContent = 'ADC di atas baseline';
-    const maxRange = Math.max(1, t.gasMargin * 2);
-    const fill = $('#gas-fill');
-    fill.style.width = `${clamp(t.gasDelta / maxRange, 0, 1) * 100}%`;
-    fill.classList.toggle('is-danger', !!t.adaGas);
-    $('#gas-mark').style.left = `${(t.gasMargin / maxRange) * 100}%`;
+    const gasThreshold = clamp(t.gasMargin / gasMax, 0, 1);
+    const gasRatio = t.gasDelta / gasMax;
     $('#gas-threshold-label').textContent = `Ambang +${t.gasMargin}`;
-    $('#gas-max-label').textContent = `+${maxRange}`;
-    $('#gas-foot').textContent = `ADC ${t.gas} · baseline ${t.gasBaseline} · ambang +${t.gasMargin}${online ? '' : ' · data terakhir'}`;
+    $('#gas-max-label').textContent = `+${gasMax}`;
+    if (!t.gasEnabled) {
+      setTag($('#gas-badge'), 'Nonaktif');
+      $('#gas-value').textContent = '—';
+      $('#gas-unit').textContent = 'Sensor gas dinonaktifkan';
+      $('#gas-foot').textContent = 'Sensor gas sedang dinonaktifkan.';
+      updateGauge('gas', { ratio: 0, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
+    } else if (online && t.warmup && !t.adaGas) {
+      setTag($('#gas-badge'), 'Pemanasan', 'amber');
+      $('#gas-value').textContent = String(Math.max(0, t.warmupLeft || 0));
+      $('#gas-unit').textContent = 'detik pemanasan';
+      $('#gas-foot').textContent = `Pembacaan ${t.gas} ADC · baseline dihitung setelah pemanasan selesai.`;
+      updateGauge('gas', { ratio: 0, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
+    } else {
+      setTag($('#gas-badge'), t.adaGas ? 'Terdeteksi' : online ? 'Aman' : 'Data lama', t.adaGas ? 'coral' : online ? 'mint' : '');
+      $('#gas-value').textContent = `${t.gasDelta >= 0 ? '+' : ''}${t.gasDelta}`;
+      $('#gas-unit').textContent = 'ADC di atas baseline';
+      updateGauge('gas', { ratio: gasRatio, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
+      $('#gas-foot').textContent = `ADC ${t.gas} · baseline ${t.gasBaseline} · ambang +${t.gasMargin}${online ? '' : ' · data terakhir'}`;
+    }
   }
 
   // Api
@@ -1176,21 +1566,24 @@ function renderSensors() {
     $('#api-value').textContent = '—';
     $('#api-unit').textContent = 'ADC';
     $('#api-foot').textContent = 'Menunggu data perangkat.';
-  } else if (!t.flameEnabled) {
-    setTag($('#api-badge'), 'Belum terpasang');
-    $('#api-value').textContent = '—';
-    $('#api-unit').textContent = 'Sensor dinonaktifkan';
-    $('#api-foot').textContent = 'Sensor api dicopot atau nonaktif. Ubah PAKAI_SENSOR_API menjadi true di firmware saat sudah dipasang lagi.';
+    updateGauge('api', { ratio: 0 });
   } else {
-    setTag($('#api-badge'), t.adaApi ? 'Api terdeteksi' : online ? 'Aman' : 'Data lama', t.adaApi ? 'coral' : online ? 'mint' : '');
-    $('#api-value').textContent = String(t.api);
-    $('#api-unit').textContent = `ADC · bahaya di bawah ${t.flameThreshold}`;
-    const fill = $('#api-fill');
-    fill.style.width = `${clamp(t.api / 4095, 0, 1) * 100}%`;
-    fill.classList.toggle('is-danger', !!t.adaApi);
-    $('#api-mark').style.left = `${clamp(t.flameThreshold / 4095, 0, 1) * 100}%`;
-    $('#api-threshold-label').textContent = `Batas < ${t.flameThreshold}`;
-    $('#api-foot').textContent = `ADC ${t.api} · ambang api < ${t.flameThreshold}${online ? '' : ' · data terakhir'}`;
+    const apiThreshold = clamp((4095 - (t.flameThreshold || 1500)) / 4095, 0, 1);
+    const apiIntensity = clamp((4095 - t.api) / 4095, 0, 1);
+    $('#api-threshold-label').textContent = `Batas ${t.flameThreshold}`;
+    if (!t.flameEnabled) {
+      setTag($('#api-badge'), 'Menunggu sensor');
+      $('#api-value').textContent = '—';
+      $('#api-unit').textContent = 'Plug and play · pasang KY-026';
+      $('#api-foot').textContent = 'Sensor api otomatis terdeteksi saat KY-026 dipasang di GPIO32—tanpa ubah firmware.';
+      updateGauge('api', { ratio: 0, thresholdRatio: apiThreshold, warnFrom: apiThreshold - 0.1 });
+    } else {
+      setTag($('#api-badge'), t.adaApi ? 'Api terdeteksi' : online ? 'Aman' : 'Data lama', t.adaApi ? 'coral' : online ? 'mint' : '');
+      $('#api-value').textContent = String(t.api);
+      $('#api-unit').textContent = `ADC · bahaya < ${t.flameThreshold}`;
+      updateGauge('api', { ratio: apiIntensity, thresholdRatio: apiThreshold, warnFrom: apiThreshold - 0.1 });
+      $('#api-foot').textContent = `ADC ${t.api} · intensitas api ${Math.round(apiIntensity * 100)}% · ambang < ${t.flameThreshold}${online ? '' : ' · data terakhir'}`;
+    }
   }
 }
 
@@ -1200,7 +1593,8 @@ function currentChartPoints() {
   const rangeMs = RANGE_MS[chartRange];
   const now = nowServer();
   const from = now - rangeMs;
-  const points = samples
+  const base = rangeMs > SAMPLE_WINDOW_MS ? (rangeSamples || []) : samples;
+  const points = base
     .filter((p) => p.t >= from && p.t <= now + 5000)
     .filter((p) => (metric === 'gas' ? !p.warmup && p.gasEnabled !== false : p.flameEnabled !== false));
   return { points, from, now, rangeMs, metric };
@@ -1220,7 +1614,7 @@ function renderChart() {
     chartEmpty.hidden = false;
     chartEmpty.textContent =
       metric === 'api'
-        ? 'Sensor api belum terpasang atau dinonaktifkan di firmware. Grafik api akan muncul setelah PAKAI_SENSOR_API diubah menjadi true.'
+        ? 'Grafik api muncul otomatis begitu sensor api KY-026 terpasang dan mengirim data.'
         : 'Sensor gas dinonaktifkan di firmware.';
     $('#chart-summary').textContent = '';
     setChartStats([]);
@@ -1233,9 +1627,11 @@ function renderChart() {
     chartSvg.removeAttribute('viewBox');
     chartGeom = null;
     chartEmpty.hidden = false;
-    chartEmpty.textContent = state?.telemetry
-      ? 'Mengumpulkan data grafik…'
-      : 'Belum ada data sensor. Grafik akan terisi otomatis saat perangkat mengirim data.';
+    chartEmpty.textContent = RANGE_MS[chartRange] > SAMPLE_WINDOW_MS && rangeSamples === null
+      ? 'Memuat data grafik…'
+      : state?.telemetry
+        ? 'Mengumpulkan data grafik…'
+        : 'Belum ada data sensor. Grafik akan terisi otomatis saat perangkat mengirim data.';
     $('#chart-summary').textContent = '';
     setChartStats([]);
     return;
@@ -1461,7 +1857,7 @@ function renderValve() {
     btn.className = 'btn btn-ghost btn-block';
     btn.disabled = true;
     btn.dataset.cmd = '';
-    note.textContent = 'Menutup otomatis saat gas atau api terdeteksi.';
+    note.textContent = 'Menutup otomatis saat gas atau api terdeteksi. Relay OFF = katup tertutup (fail-safe).';
     return;
   }
 
@@ -1516,7 +1912,7 @@ function renderValve() {
   } else if (closed) {
     note.textContent = 'Katup tertutup. Tekan Buka katup untuk membuka lagi.';
   } else {
-    note.textContent = 'Menutup otomatis saat gas atau api terdeteksi. Kamu juga bisa menutupnya manual.';
+    note.textContent = 'Menutup otomatis saat gas atau api terdeteksi. Relay OFF = katup tertutup (fail-safe untuk solenoid NC).';
   }
 }
 
@@ -1660,6 +2056,14 @@ function renderDevice() {
   $('#info-ssid').textContent = t?.ssid || (online ? '—' : 'Belum terhubung');
   $('#info-rssi').textContent = t && t.rssi != null ? `${t.rssi} dBm` : '—';
   $('#info-source').textContent = `${state.source}${state.demo ? ' (demo)' : ''}`;
+  const relayEl = $('#info-relay');
+  if (relayEl) {
+    relayEl.textContent = t
+      ? (t.relayNyala === false || t.valveTutup
+          ? 'OFF — katup tertutup'
+          : 'ON — katup terbuka')
+      : '—';
+  }
 
   const ssidTag = $('#wifi-ssid-tag');
   if (online && t?.ssid) setTag(ssidTag, t.ssid, 'mint');
@@ -1670,7 +2074,7 @@ function renderDevice() {
   $('#info-gas-base').textContent = t && t.gasEnabled ? `${t.gasBaseline} ADC` : '—';
   $('#info-gas-margin').textContent = t ? `+${t.gasMargin} ADC` : '—';
   $('#info-gas-hyst').textContent = t ? '30 ADC' : '—';
-  $('#info-flame-enabled').textContent = t ? (t.flameEnabled ? 'Aktif' : 'Nonaktif') : '—';
+  $('#info-flame-enabled').textContent = t ? (t.flameEnabled ? 'Aktif · plug-and-play' : 'Menunggu sensor') : '—';
   $('#info-flame-threshold').textContent = t ? `${t.flameThreshold} ADC` : '—';
 
   const testBtn = $('#test-buzzer-btn');
@@ -1774,7 +2178,7 @@ function renderInfoPage() {
   $('#profile-device').textContent = `Perangkat: ${state?.device?.id || meta?.deviceId || '—'} · ${meta?.location || state?.device?.location || 'Rumah Idaman'}`;
   $('#info-page-gas-margin').textContent = t ? `+${t.gasMargin} ADC` : '—';
   $('#info-page-flame').textContent = t
-    ? (t.flameEnabled ? `ADC < ${t.flameThreshold}` : `sensor nonaktif (batas ${t.flameThreshold} ADC)`)
+    ? (t.flameEnabled ? `ADC < ${t.flameThreshold}` : 'otomatis saat KY-026 terpasang')
     : '—';
   $$('[data-set-theme]').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.setTheme === currentTheme()));
   const sw = $('#sound-toggle-info');
@@ -2108,12 +2512,12 @@ function renderSheet() {
     html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Ganti Wi-Fi ESP32?</h2><p class="sheet-sub">ESP32 akan offline sementara lalu membuka hotspot pengaturan.</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
     html += `<ol class="sheet-steps">
       <li><span class="step-num">1</span><div>Setelah dikonfirmasi, ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span> (tanpa sandi) selama 5 menit.</div></li>
-      <li><span class="step-num">2</span><div>Sambungkan HP ke hotspot itu, lalu buka <span class="code-inline">http://192.168.4.1</span>.</div></li>
-      <li><span class="step-num">3</span><div>Pilih Wi-Fi rumah (2,4 GHz) <strong>atau hotspot laptop 2,4 GHz</strong>, masukkan sandi, dan tempel <span class="code-inline">KUNCI_ALAT</span> dari Render.</div></li>
+      <li><span class="step-num">2</span><div>Sambungkan HP ke hotspot itu—halaman setup biasanya terbuka otomatis di <span class="code-inline">http://lpg.guard</span> (cadangan <span class="code-inline">192.168.4.1</span>). Jika HP memakai data seluler, matikan sementara agar halaman terbuka.</div></li>
+      <li><span class="step-num">3</span><div>Pilih Wi-Fi rumah / <strong>hotspot HP 2,4 GHz</strong>, masukkan sandi, dan tempel <span class="code-inline">KUNCI_ALAT</span> dari Render.</div></li>
       <li><span class="step-num">4</span><div>Untuk server lokal isi alamat <span class="code-inline">http://IP-LAPTOP:8787</span>; untuk Render biarkan <span class="code-inline">https://lpg-guard.onrender.com</span>. Lalu simpan.</div></li>
-      <li><span class="step-num">5</span><div>ESP32 restart otomatis dan kembali online di dashboard.</div></li>
+      <li><span class="step-num">5</span><div>ESP32 restart otomatis dan kembali online di dashboard. Wi-Fi lama otomatis disimpan sebagai cadangan.</div></li>
     </ol>
-    <p class="sheet-note">Tidak bisa dibuka saat bahaya aktif. Jika Wi-Fi gagal, ESP32 otomatis membuka hotspot lagi saat dinyalakan atau setelah kunci ditolak server.</p>
+    <p class="sheet-note">Tidak bisa dibuka saat bahaya aktif. Jika Wi-Fi utama gagal, ESP32 mencoba Wi-Fi cadangan lalu membuka hotspot lagi saat dinyalakan atau setelah kunci ditolak server.</p>
     <div class="sheet-buttons"><button type="button" class="btn btn-ghost" data-sheet-close>Batal</button><button type="button" class="btn btn-accent" data-sheet-action="confirm_wifi">Mulai mode setup</button></div>`;
   } else if (sheetKind === 'notifications') {
     const events = (state?.events || []).slice(0, 14);
@@ -2230,7 +2634,10 @@ function switchTab(tab) {
   requestAnimationFrame(() => positionDockGlider());
   if (tab === 'riwayat') renderHistory();
   if (tab === 'perangkat') renderDevice();
-  if (tab === 'info') renderInfoPage();
+  if (tab === 'info') {
+    renderInfoPage();
+    refreshPushUI();
+  }
   if (tab === 'monitor') requestAnimationFrame(() => renderChart());
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -2458,6 +2865,9 @@ document.addEventListener('click', (event) => {
 });
 
 $('#sound-toggle-info').addEventListener('click', () => setSound(!soundEnabled, true));
+$('#push-enable-btn').addEventListener('click', enablePush);
+$('#push-disable-btn').addEventListener('click', disablePush);
+$('#push-test-btn').addEventListener('click', testPush);
 
 $('#hero-action-btn').addEventListener('click', () => {
   const btn = $('#hero-action-btn');
@@ -2522,7 +2932,11 @@ $('#chart-range').addEventListener('click', (event) => {
   if (!btn) return;
   chartRange = btn.dataset.range;
   syncChartControls();
-  renderChart();
+  if (RANGE_MS[chartRange] > SAMPLE_WINDOW_MS) loadRangeSamples();
+  else {
+    rangeSamples = null;
+    renderChart();
+  }
 });
 
 chartSvg.addEventListener('pointermove', handleChartPointer);
@@ -2624,6 +3038,7 @@ async function boot() {
   applyPalette(palette, false);
   setSound(soundEnabled, false);
   syncChartControls();
+  registerGuardWorker();
   try {
     meta = await api('/api/session');
   } catch {

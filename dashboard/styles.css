@@ -3066,7 +3066,7 @@ svg {
   margin-left: auto;
 }
 
-/* ============ SENSOR CARDS ============ */
+/* ============ SENSOR CARDS — SPEEDOMETER GAUGE ============ */
 .sensor-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3076,85 +3076,216 @@ svg {
 .sensor-card {
   display: flex;
   flex-direction: column;
-  min-height: 232px;
+  min-height: 0;
   transition: border-color 0.25s, background 0.25s;
 }
 
-.sensor-main {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 2px 0 16px;
+.gauge-card .card-head {
+  margin-bottom: 0;
 }
 
-.sensor-value {
+.gauge-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.gauge {
+  display: block;
+  width: min(100%, 344px);
+  height: auto;
+  margin-inline: auto;
+  overflow: hidden;
+  user-select: none;
+  fill: none;
+  stroke: none;
+  stroke-width: 0;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gauge-glow {
+  pointer-events: none;
+}
+
+.gauge-plate-a {
+  stop-color: var(--accent);
+  stop-opacity: 0.14;
+  transition: stop-color 0.25s;
+}
+
+.gauge-plate-b {
+  stop-color: var(--accent);
+  stop-opacity: 0;
+}
+
+#api-card .gauge-plate-a {
+  stop-color: var(--brand-coral);
+  stop-opacity: 0.1;
+}
+
+.gauge-ring {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+.gauge-zone {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: opacity 0.25s;
+}
+
+.gauge-zone-warn {
+  stroke: var(--amber);
+  opacity: 0.9;
+}
+
+.gauge-zone-danger {
+  stroke: var(--coral);
+  opacity: 0.95;
+}
+
+.gauge-tick {
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0.3;
+}
+
+.gauge-tick.is-major {
+  stroke: var(--ink-soft);
+  stroke-width: 2;
+  opacity: 0.55;
+}
+
+.gauge-track {
+  fill: none;
+  stroke: var(--surface-hover);
+  stroke-width: 14;
+  stroke-linecap: round;
+}
+
+.gauge-fill {
+  fill: none;
+  stroke: url(#gas-grad);
+  stroke-width: 14;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 7px color-mix(in oklab, var(--accent) 50%, transparent));
+  transition: stroke-dashoffset 0.85s var(--ease-out-soft), stroke 0.25s, opacity 0.25s;
+}
+
+#api-card .gauge-fill {
+  stroke: url(#api-grad);
+  filter: drop-shadow(0 0 7px color-mix(in oklab, var(--brand-coral) 45%, transparent));
+}
+
+.gauge-grad-a {
+  stop-color: var(--brand-blue);
+}
+
+.gauge-grad-b {
+  stop-color: var(--brand-mint);
+}
+
+.gauge-grad-fire-a {
+  stop-color: var(--brand-amber);
+}
+
+.gauge-grad-fire-b {
+  stop-color: var(--brand-coral);
+}
+
+.gauge-mark {
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+.gauge-mark line {
+  stroke: var(--amber);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.gauge-mark circle {
+  fill: var(--amber);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.gauge-needle {
+  transform-origin: 0 0;
+  transition: transform 0.9s cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+
+.gauge-needle polygon {
+  fill: var(--ink);
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.3));
+  transition: fill 0.25s;
+}
+
+.gauge-hub {
+  fill: var(--surface);
+  stroke: var(--line-strong);
+  stroke-width: 2;
+}
+
+.gauge-hub-core {
+  fill: var(--accent);
+  transition: fill 0.25s;
+}
+
+.gauge-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin-top: -22px;
+  text-align: center;
+}
+
+.gauge-value {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: clamp(48px, 5.4vw, 62px);
+  font-size: clamp(44px, 4.8vw, 58px);
   line-height: 0.9;
   letter-spacing: 0.01em;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+  transition: color 0.25s;
 }
 
-.sensor-unit {
-  font-size: 12.5px;
-  line-height: 1.35;
+.gauge-unit {
+  max-width: 34ch;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--muted);
-  max-width: 18ch;
 }
 
-.meter {
-  margin-bottom: 14px;
-}
-
-.meter-track {
-  position: relative;
-  height: 12px;
-  border-radius: 999px;
-  background: var(--surface-hover);
-}
-
-.meter-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 0;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--brand-blue), var(--brand-mint));
-  transition: width 0.35s var(--ease-out-soft), background 0.2s;
-}
-
-.meter-fill.is-danger {
-  background: linear-gradient(90deg, var(--brand-amber), var(--coral));
-}
-
-.meter-mark {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  left: 50%;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--ink);
-  opacity: 0.85;
-  box-shadow: 0 0 0 2px var(--surface);
-}
-
-.meter-scale {
+.gauge-legend {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
-  margin-top: 9px;
+  width: min(100%, 300px);
+  margin: 10px auto 0;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--muted);
   white-space: nowrap;
 }
 
+.gauge-legend span:nth-child(2) {
+  color: var(--amber);
+  font-weight: 500;
+}
+
 .sensor-foot {
+  width: 100%;
   margin: auto 0 0;
   padding-top: 12px;
   border-top: 1px dashed var(--line-strong);
@@ -3163,31 +3294,68 @@ svg {
   line-height: 1.5;
 }
 
+.gauge-card .gauge-legend + .sensor-foot {
+  margin-top: 12px;
+}
+
 .sensor-card.is-danger {
   border-color: color-mix(in oklab, var(--coral) 42%, transparent);
   background: linear-gradient(180deg, color-mix(in oklab, var(--coral) 12%, var(--surface)), var(--surface));
 }
 
-.sensor-card.is-danger .sensor-value {
+.sensor-card.is-danger .gauge-value {
   color: var(--coral);
+}
+
+.sensor-card.is-danger .gauge-fill {
+  stroke: var(--coral);
+  filter: drop-shadow(0 0 9px color-mix(in oklab, var(--coral) 60%, transparent));
+}
+
+.sensor-card.is-danger .gauge-needle polygon {
+  fill: var(--coral);
+}
+
+.sensor-card.is-danger .gauge-hub-core {
+  fill: var(--coral);
+}
+
+.sensor-card.is-danger .gauge-plate-a {
+  stop-color: var(--coral);
+  stop-opacity: 0.2;
 }
 
 .sensor-card.is-warn {
   border-color: color-mix(in oklab, var(--amber) 34%, transparent);
 }
 
-.sensor-card.is-disabled .sensor-value {
+.sensor-card.is-warmup .gauge-hub-core {
+  fill: var(--amber);
+}
+
+.sensor-card.is-warmup .gauge-needle polygon {
+  fill: var(--muted);
+}
+
+.sensor-card.is-disabled .gauge-value {
   color: var(--muted);
 }
 
-.sensor-card.is-disabled .meter,
-.sensor-card.is-warmup .meter {
-  display: none;
+.sensor-card.is-disabled .gauge-fill,
+.sensor-card.is-disabled .gauge-zone,
+.sensor-card.is-disabled .gauge-needle,
+.sensor-card.is-disabled .gauge-mark {
+  opacity: 0.15;
 }
 
-.sensor-card.is-stale .sensor-main,
-.sensor-card.is-stale .meter {
-  opacity: 0.45;
+.sensor-card.is-disabled .gauge-hub-core {
+  fill: var(--muted);
+}
+
+.sensor-card.is-stale .gauge,
+.sensor-card.is-stale .gauge-readout,
+.sensor-card.is-stale .gauge-legend {
+  opacity: 0.5;
 }
 
 /* ============ CHART ============ */
@@ -3248,18 +3416,20 @@ svg {
 
 .seg-group-range {
   display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 14px;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 22px;
   border: 1px solid var(--line-strong);
   background: transparent;
+  max-width: 100%;
 }
 
 .seg-group-range .seg {
   min-height: 32px;
-  padding: 0 12px;
+  padding: 0 13px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 999px;
   background: transparent;
   color: var(--muted);
   font-family: var(--font-mono);
@@ -4293,6 +4463,13 @@ svg {
 
 .swatch-es {
   background: linear-gradient(135deg, #e8f8ff, #9fe8ff 50%, #4b86ff);
+}
+
+.push-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 11px;
 }
 
 .export-actions {

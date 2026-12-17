@@ -222,7 +222,7 @@ test('autentikasi alat dan validasi frame', async () => {
   }
 });
 
-test('sensor api yang dicopot (flameEnabled=false) tidak memicu alarm walau ADC rendah', async () => {
+test('kompatibilitas firmware lama: flameEnabled=false tidak memicu alarm walau ADC rendah', async () => {
   const ctx = await startApp();
   try {
     const res = await postFrame(ctx.base, baseFrame({ flameEnabled: false, api: 0, adaApi: false, bahaya: false }));
@@ -699,6 +699,80 @@ test('mode atur Wi-Fi lewat perintah: ditolak saat bahaya, berhasil saat aman', 
     const denied = await command(ctx.base, cookie, 'wifi_setup');
     assert.equal(denied.status, 409);
     assert.match((await denied.json()).error, /Wi-Fi/i);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('notifikasi push: kunci VAPID, langganan, dan validasi', async () => {
+  const ctx = await startApp();
+  try {
+    const unauth = await fetch(`${ctx.base}/api/push/key`);
+    assert.equal(unauth.status, 401);
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const keyRes = await fetch(`${ctx.base}/api/push/key`, { headers: { cookie } });
+    assert.equal(keyRes.status, 200);
+    const key = await keyRes.json();
+    assert.equal(key.enabled, true);
+    assert.ok(typeof key.publicKey === 'string' && key.publicKey.length > 40);
+    assert.equal(key.mine, 0);
+
+    const bad = await fetch(`${ctx.base}/api/push/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ subscription: { endpoint: 'http://tidak-https', keys: {} } }),
+    });
+    assert.equal(bad.status, 400);
+
+    const sub = {
+      endpoint: 'https://push.example.test/send/abc123',
+      keys: { p256dh: 'B'.repeat(87), auth: 'C'.repeat(22) },
+    };
+    const ok = await fetch(`${ctx.base}/api/push/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ subscription: sub }),
+    });
+    assert.equal(ok.status, 201);
+    assert.equal((await ok.json()).mine, 1);
+
+    const again = await (await fetch(`${ctx.base}/api/push/key`, { headers: { cookie } })).json();
+    assert.equal(again.mine, 1);
+    assert.equal(again.subscribers, 1);
+
+    const removed = await fetch(`${ctx.base}/api/push/unsubscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    });
+    assert.equal(removed.status, 200);
+    assert.equal((await removed.json()).mine, 0);
+
+    const noSub = await fetch(`${ctx.base}/api/push/test`, { method: 'POST', headers: { cookie } });
+    assert.equal(noSub.status, 409);
+  } finally {
+    await ctx.app.close();
+  }
+});
+
+test('rentang grafik panjang 1j, 6j, dan 24j memakai arsip menit', async () => {
+  const ctx = await startApp();
+  try {
+    const cookie = await login(ctx.base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    await postFrame(ctx.base, baseFrame());
+    ctx.advance(20 * 60_000);
+    await postFrame(ctx.base, baseFrame({ uptime: 1300 }));
+    const long = await fetch(`${ctx.base}/api/samples?range=1j`, { headers: { cookie } });
+    assert.equal(long.status, 200);
+    const body = await long.json();
+    assert.ok(body.samples.length >= 2);
+    for (const range of ['6j', '24j']) {
+      const res = await fetch(`${ctx.base}/api/samples?range=${range}`, { headers: { cookie } });
+      assert.equal(res.status, 200);
+      assert.ok((await res.json()).samples.length >= 2);
+    }
+    const invalid = await fetch(`${ctx.base}/api/samples?range=99j`, { headers: { cookie } });
+    assert.equal(invalid.status, 400);
   } finally {
     await ctx.app.close();
   }

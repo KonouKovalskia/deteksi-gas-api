@@ -6,6 +6,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Store, RANGES } from './store.js';
 import { createDemoSimulator } from './simulator.js';
+import { createPush } from './push.js';
 import { HttpError, fail } from './errors.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -129,7 +130,11 @@ export function createApp({
     filePath = join(dataDir, 'live.json');
   }
 
+  const push = createPush({ dataDir: demo ? null : dataDir, env, demo });
   const store = new Store({ demo, filePath, now, location, deviceId, onlineMs, commandTtlMs });
+  store.notify = (event) => {
+    push.sendEvent(event, location, deviceId).catch((err) => console.error('Push gagal:', err?.message || err));
+  };
   const simulator = demo ? createDemoSimulator(store, { auto: autoSim, intervalMs: simIntervalMs }) : null;
   if (simulator) store.simulator = simulator;
 
@@ -329,6 +334,37 @@ export function createApp({
       return sendJson(res, 202, { ok: true, command: pending });
     }
 
+    if (route === '/push/key' && method === 'GET') {
+      return sendJson(res, 200, {
+        enabled: push.enabled,
+        publicKey: push.publicKey,
+        subscribers: push.count(),
+        mine: push.countFor(session.name),
+      });
+    }
+
+    if (route === '/push/subscribe' && method === 'POST') {
+      const body = await readJson(req);
+      if (!push.subscribe(body.subscription, session.name)) fail(400, 'Data langganan notifikasi tidak valid.');
+      return sendJson(res, 201, { ok: true, mine: push.countFor(session.name), subscribers: push.count() });
+    }
+
+    if (route === '/push/unsubscribe' && method === 'POST') {
+      const body = await readJson(req);
+      if (typeof body.endpoint !== 'string') fail(400, 'Endpoint langganan tidak valid.');
+      push.unsubscribe(body.endpoint);
+      return sendJson(res, 200, { ok: true, mine: push.countFor(session.name), subscribers: push.count() });
+    }
+
+    if (route === '/push/test' && method === 'POST') {
+      const result = await push.test(session.name);
+      if (!result.total) fail(409, 'Aktifkan notifikasi di perangkat ini terlebih dahulu.');
+      if (!result.sent) {
+        fail(502, 'Gagal mengirim notifikasi uji. Matikan lalu aktifkan ulang notifikasi di perangkat ini.');
+      }
+      return sendJson(res, 200, { ok: true, sent: result.sent });
+    }
+
     if (route === '/demo/scenario' && method === 'POST') {
       if (!demo || !simulator) fail(404, 'Rute tidak ditemukan.');
       if (session.role !== 'operator') fail(403, 'Hanya operator yang dapat mengubah simulasi.');
@@ -433,7 +469,7 @@ export function createApp({
     }
   }
 
-  return { server, store, simulator, listen, close, config: { demo, location, deviceId } };
+  return { server, store, simulator, push, listen, close, config: { demo, location, deviceId } };
 }
 
 export async function start() {

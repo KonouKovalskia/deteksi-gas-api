@@ -4,9 +4,10 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include "driver/gpio.h"
 
 // ============================================================
-//  LPG GUARD â€” Firmware ESP32 (v2.1)
+//  LPG GUARD â€” Firmware ESP32 (v2.3)
 //  Alur sederhana:
 //   - Gas atau api terdeteksi  -> status BAHAYA, buzzer tititititi, katup menutup.
 //   - Tombol "Matikan Buzzer"  -> buzzer berhenti, status tetap BAHAYA sampai aman.
@@ -29,10 +30,11 @@ const char* KUNCI_ALAT    = "GANTI_KUNCI_ALAT_MINIMAL_16_KARAKTER";
 const char* ID_ALAT       = "esp32-01";
 
 // ---------- 2. SENSOR YANG DIPASANG ----------
-// Sensor api sedang dicopot/rusak? Biarkan false. Alarm api tidak akan aktif.
-// Saat sensor api sudah dipasang lagi, ubah menjadi true lalu upload ulang.
+// Sensor api plug-and-play: biarkan true. Fungsi bacaApi() mengaktifkan
+// pull-up internal sebentar untuk mendeteksi sensor yang dicopot (pin
+// melayang dibaca aman 4095), sehingga KY-026 bisa langsung dipasang.
 const bool PAKAI_SENSOR_GAS = true;
-const bool PAKAI_SENSOR_API = false;
+const bool PAKAI_SENSOR_API = true;
 
 // ---------- 3. PIN (DOIT ESP32 DEVKIT V1) ----------
 const int PIN_GAS    = 34;
@@ -67,11 +69,12 @@ const int FLAME_BEEP_OFF_MS = 350;
 
 // Mode setup Wi-Fi
 const char* AP_NAMA                = "LPG-Guard-Setup";
-const unsigned long WIFI_BOOT_TIMEOUT_MS  = 25000;
-const unsigned long WIFI_DOWN_SETUP_MS    = 60000;
-const unsigned long SETUP_TIMEOUT_MS      = 300000;
+const unsigned long WIFI_PROFILE_TIMEOUT_MS = 14000;
+const unsigned long WIFI_DOWN_SWITCH_MS     = 20000;
+const unsigned long WIFI_DOWN_SETUP_MS      = 60000;
+const unsigned long SETUP_TIMEOUT_MS        = 300000;
 
-const char FIRMWARE[] = "2.2.0";
+const char FIRMWARE[] = "2.3.0";
 
 extern const char ROOT_CA[];
 
@@ -89,7 +92,7 @@ struct Keadaan {
   uint32_t warmupLeft;
   bool adaGas, adaApi, bahaya;
   bool buzzerMuted, buzzerNyala;
-  bool valveTutup, valveManual;
+  bool valveTutup, valveManual, relayNyala;
   uint32_t uptime;
   uint32_t cmdId;
   bool cmdOk;
@@ -129,6 +132,8 @@ unsigned long lastPrint = 0;
 
 String ssidEfektif;
 String sandiEfektif;
+String ssidCadangan;
+String sandiCadangan;
 String kunciEfektif;
 String serverEfektif;
 bool adaBaselineTersimpan = false;
@@ -156,11 +161,20 @@ void muatKonfigurasi() {
       ssidEfektif = String(simpanan.nama);
       sandiEfektif = String(simpanan.sandi);
     }
+    Jaringan cadangan;
+    if (prefWifi.getBytes("jaringan2", &cadangan, sizeof(cadangan)) == sizeof(cadangan) && cadangan.nama[0] != '\0') {
+      ssidCadangan = String(cadangan.nama);
+      sandiCadangan = String(cadangan.sandi);
+    }
     prefWifi.end();
   }
   if (ssidEfektif.length() == 0) {
     ssidEfektif = WIFI_SSID;
     sandiEfektif = WIFI_PASSWORD;
+  }
+  if (ssidCadangan == ssidEfektif) {
+    ssidCadangan = "";
+    sandiCadangan = "";
   }
 
   kunciEfektif = KUNCI_ALAT;
@@ -220,6 +234,22 @@ int readAverage(int pin, int samples) {
     delay(1);
   }
   return int(total / samples);
+}
+
+// Sensor api plug-and-play. Saat KY-026 dicopot, pin ADC melayang: tanpa
+// pull-up bacaannya liar, sedangkan dengan pull-up internal selalu ~4095.
+// Jika sensor terpasang dan ada api, AO menarik pin sehingga hasil pull-up
+// juga turun (< 3900) dan pembacaan asli (tanpa pull-up) dipakai.
+int bacaApi() {
+  gpio_set_pull_mode((gpio_num_t)PIN_API, GPIO_FLOATING);
+  delay(1);
+  int raw = readAverage(PIN_API, 6);
+  gpio_set_pull_mode((gpio_num_t)PIN_API, GPIO_PULLUP_ONLY);
+  delay(1);
+  int up = readAverage(PIN_API, 5);
+  gpio_set_pull_mode((gpio_num_t)PIN_API, GPIO_FLOATING);
+  if (up >= 3900) return 4095;
+  return raw;
 }
 
 const char* boolJson(bool value) {
@@ -372,7 +402,7 @@ void bacaSensor() {
   }
 
   gasValue = gasEnabled ? readAverage(PIN_GAS, 6) : 0;
-  apiValue = flameEnabled ? readAverage(PIN_API, 6) : 4095;
+  apiValue = flameEnabled ? bacaApi() : 4095;
   gasDelta = gasEnabled ? (gasValue - gasBaseline) : 0;
 
   if (!gasEnabled || warmup) {
@@ -466,6 +496,7 @@ void kendalikanKeluaran() {
   bersama.buzzerNyala = nyala;
   bersama.valveTutup = valveTutup;
   bersama.valveManual = valveManual;
+  bersama.relayNyala = !valveTutup;
   bersama.uptime = millis() / 1000;
   bersama.cmdId = ackId;
   bersama.cmdOk = ackOk;
@@ -515,14 +546,14 @@ void buatJson(char* out, size_t size, const Keadaan& d, int rssi, const char* ip
     "\"gasMargin\":%d,\"gasEnabled\":%s,\"api\":%d,\"flameThreshold\":%d,"
     "\"flameEnabled\":%s,\"warmup\":%s,\"warmupLeft\":%lu,\"adaGas\":%s,"
     "\"adaApi\":%s,\"bahaya\":%s,\"buzzerMuted\":%s,\"buzzerNyala\":%s,"
-    "\"valveTutup\":%s,\"valveManual\":%s,\"uptime\":%lu,\"rssi\":%d,"
+    "\"valveTutup\":%s,\"valveManual\":%s,\"relayNyala\":%s,\"uptime\":%lu,\"rssi\":%d,"
     "\"ip\":\"%s\",\"ssid\":\"%s\",\"cmdId\":%lu,\"cmdOk\":%s}",
     FIRMWARE, ID_ALAT, d.gas, d.gasBaseline, d.gasDelta, d.gasMargin,
     boolJson(d.gasEnabled), d.api, d.flameThreshold, boolJson(d.flameEnabled),
     boolJson(d.warmup), (unsigned long)d.warmupLeft, boolJson(d.adaGas),
     boolJson(d.adaApi), boolJson(d.bahaya), boolJson(d.buzzerMuted),
     boolJson(d.buzzerNyala), boolJson(d.valveTutup), boolJson(d.valveManual),
-    (unsigned long)d.uptime, rssi, ip, ssidAman,
+    boolJson(d.relayNyala), (unsigned long)d.uptime, rssi, ip, ssidAman,
     (unsigned long)d.cmdId, boolJson(d.cmdOk));
 }
 
@@ -584,6 +615,12 @@ bool kirimKeServer(const char* body, bool https, HTTPClient& http,
   return true;
 }
 
+void mulaiProfilWifi(bool cadangan) {
+  WiFi.disconnect();
+  if (cadangan) WiFi.begin(ssidCadangan.c_str(), sandiCadangan.c_str());
+  else WiFi.begin(ssidEfektif.c_str(), sandiEfektif.c_str());
+}
+
 void tugasJaringan(void* param) {
   bool https = serverEfektif.startsWith("https://");
   WiFiClientSecure secureClient;
@@ -595,16 +632,18 @@ void tugasJaringan(void* param) {
   http.setConnectTimeout(15000);
   http.setTimeout(30000);
 
-  if (ssidEfektif.length() == 0) {
+  if (ssidEfektif.length() == 0 && ssidCadangan.length() == 0) {
     Serial.println("Wi-Fi belum diatur. Mode atur Wi-Fi akan dibuka.");
     mintaSetup = true;
     for (;;) delay(250);
   }
 
+  bool pakaiCadangan = ssidEfektif.length() == 0 && ssidCadangan.length() > 0;
   WiFi.mode(WIFI_STA);
-  WiFi.begin(ssidEfektif.c_str(), sandiEfektif.c_str());
-  unsigned long bootConnectStart = millis();
+  mulaiProfilWifi(pakaiCadangan);
+  unsigned long profilMulai = millis();
   bool bootPhase = true;
+  int bootAttempts = 0;
   bool wasConnected = false;
   bool timeSyncStarted = false;
   bool hasLast = false;
@@ -613,6 +652,7 @@ void tugasJaringan(void* param) {
   unsigned long lastSent = 0;
   unsigned long lastWifiTry = 0;
   unsigned long disconnectedSince = 0;
+  bool sudahGantiProfil = false;
   int authFailures = 0;
 
   for (;;) {
@@ -627,8 +667,9 @@ void tugasJaringan(void* param) {
         wasConnected = true;
         bootPhase = false;
         disconnectedSince = 0;
+        sudahGantiProfil = false;
         Serial.print("WiFi terhubung: ");
-        Serial.print(ssidEfektif);
+        Serial.print(pakaiCadangan ? ssidCadangan : ssidEfektif);
         Serial.print(", IP: ");
         Serial.println(WiFi.localIP());
         if (https && !timeSyncStarted) {
@@ -640,28 +681,58 @@ void tugasJaringan(void* param) {
       if (wasConnected) {
         wasConnected = false;
         disconnectedSince = millis();
+        sudahGantiProfil = false;
         Serial.println("WiFi terputus. Alarm lokal tetap berjalan.");
       }
       if (bootPhase) {
-        if (millis() - bootConnectStart > WIFI_BOOT_TIMEOUT_MS) {
-          bootPhase = false;
-          Serial.println("WiFi gagal tersambung. Membuka mode atur Wi-Fi.");
-          mintaSetup = true;
+        if (millis() - profilMulai > WIFI_PROFILE_TIMEOUT_MS) {
+          if (ssidCadangan.length() > 0 && !pakaiCadangan && bootAttempts == 0) {
+            bootAttempts = 1;
+            pakaiCadangan = true;
+            profilMulai = millis();
+            Serial.print("Wi-Fi utama gagal, mencoba cadangan: ");
+            Serial.println(ssidCadangan);
+            mulaiProfilWifi(true);
+          } else {
+            bootPhase = false;
+            Serial.println("Semua Wi-Fi gagal tersambung. Membuka mode atur Wi-Fi.");
+            mintaSetup = true;
+          }
         }
         delay(200);
         continue;
       }
       if (disconnectedSince && millis() - disconnectedSince > WIFI_DOWN_SETUP_MS) {
         disconnectedSince = 0;
-        Serial.println("WiFi lama tidak kembali. Membuka mode atur Wi-Fi.");
+        Serial.println("Wi-Fi tidak kembali. Membuka mode atur Wi-Fi.");
         mintaSetup = true;
         delay(200);
         continue;
       }
+      if (!sudahGantiProfil && disconnectedSince && millis() - disconnectedSince > WIFI_DOWN_SWITCH_MS) {
+        if (!pakaiCadangan && ssidCadangan.length() > 0) {
+          sudahGantiProfil = true;
+          pakaiCadangan = true;
+          lastWifiTry = millis();
+          Serial.print("Beralih ke Wi-Fi cadangan: ");
+          Serial.println(ssidCadangan);
+          mulaiProfilWifi(true);
+          delay(200);
+          continue;
+        } else if (pakaiCadangan && ssidEfektif.length() > 0) {
+          sudahGantiProfil = true;
+          pakaiCadangan = false;
+          lastWifiTry = millis();
+          Serial.print("Beralih ke Wi-Fi utama: ");
+          Serial.println(ssidEfektif);
+          mulaiProfilWifi(false);
+          delay(200);
+          continue;
+        }
+      }
       if (millis() - lastWifiTry > 10000) {
         lastWifiTry = millis();
-        WiFi.disconnect();
-        WiFi.begin(ssidEfektif.c_str(), sandiEfektif.c_str());
+        mulaiProfilWifi(pakaiCadangan);
       }
       delay(200);
       continue;
@@ -698,8 +769,8 @@ void tugasJaringan(void* param) {
     IPAddress ip = WiFi.localIP();
     char ipStr[20];
     snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-    char body[700];
-    buatJson(body, sizeof(body), d, WiFi.RSSI(), ipStr, ssidEfektif.c_str());
+    char body[760];
+    buatJson(body, sizeof(body), d, WiFi.RSSI(), ipStr, (pakaiCadangan ? ssidCadangan : ssidEfektif).c_str());
 
     bool ok = kirimKeServer(body, https, http, secureClient, plainClient, &lastCmd);
     lastSent = millis();
@@ -834,6 +905,10 @@ void tanganiSimpan() {
 
   Preferences prefWifi;
   if (prefWifi.begin("wifi", false)) {
+    Jaringan lama;
+    if (prefWifi.getBytes("jaringan", &lama, sizeof(lama)) == sizeof(lama) && lama.nama[0] != '\0' && strcmp(lama.nama, conf.nama) != 0) {
+      prefWifi.putBytes("jaringan2", &lama, sizeof(lama));
+    }
     prefWifi.putBytes("jaringan", &conf, sizeof(conf));
     prefWifi.end();
   }
@@ -848,6 +923,19 @@ void tanganiSimpan() {
   webServer.send(200, "text/html; charset=utf-8", halamanPesan("Tersimpan", pesan, true));
   delay(1200);
   ESP.restart();
+}
+
+void tanganiTidakDitemukan() {
+  String path = webServer.uri();
+  if (path == "/generate_204" || path == "/gen_204" || path == "/hotspot-detect.html" ||
+      path == "/library/test/success.html" || path == "/connecttest.txt" ||
+      path == "/ncsi.txt" || path == "/success.txt" || path == "/redirect" ||
+      path == "/canonical.html") {
+    webServer.sendHeader("Location", "http://lpg.guard/", true);
+    webServer.send(302, "text/plain", "");
+    return;
+  }
+  tanganiHalamanSetup();
 }
 
 void masukModeSetup() {
@@ -868,14 +956,15 @@ void masukModeSetup() {
   webServer.on("/", HTTP_GET, tanganiHalamanSetup);
   webServer.on("/scan", HTTP_GET, tanganiScan);
   webServer.on("/save", HTTP_POST, tanganiSimpan);
-  webServer.onNotFound(tanganiHalamanSetup);
+  webServer.onNotFound(tanganiTidakDitemukan);
   webServer.begin();
 
   Serial.println();
   Serial.println("=== MODE ATUR WI-FI ===");
   Serial.print("Sambungkan HP ke Wi-Fi: ");
   Serial.println(AP_NAMA);
-  Serial.print("Lalu buka: http://");
+  Serial.println("Halaman setup biasanya terbuka otomatis. Jika tidak, buka: http://lpg.guard");
+  Serial.print("Cadangan: http://");
   Serial.println(ip);
   Serial.println("Tekan tombol reset / tunggu 5 menit untuk keluar dari mode ini.");
 
@@ -923,14 +1012,15 @@ void setup() {
   bersama.bahaya = false;
 
   Serial.println();
-  Serial.println("LPG GUARD ESP32 v2.1");
-  Serial.printf("Sensor gas: %s | Sensor api: %s\n", gasEnabled ? "AKTIF" : "nonaktif", flameEnabled ? "AKTIF" : "nonaktif");
+  Serial.printf("LPG GUARD ESP32 v%s\n", FIRMWARE);
+  Serial.printf("Sensor gas: %s | Sensor api: %s (plug-and-play)\n", gasEnabled ? "AKTIF" : "nonaktif", flameEnabled ? "AKTIF" : "nonaktif");
   Serial.printf("Server: %s | ID alat: %s\n", serverEfektif.c_str(), ID_ALAT);
   bool kunciKurang = kunciEfektif.length() < 16 || kunciEfektif == "GANTI_KUNCI_ALAT_MINIMAL_16_KARAKTER";
   Serial.printf("Kunci alat: %s\n", kunciKurang ? "BELUM DIATUR (atur lewat mode Wi-Fi)" : "tersimpan");
-  if (ssidEfektif.length() > 0) Serial.printf("Wi-Fi tersimpan: %s\n", ssidEfektif.c_str());
-  else Serial.println("Wi-Fi belum diatur. Mode atur Wi-Fi akan dibuka.");
-  if (gasEnabled) Serial.println("Pemanasan sensor gas 60 detik. Deteksi api tetap aktif bila sensornya dipasang.");
+  if (ssidEfektif.length() > 0) Serial.printf("Wi-Fi utama: %s\n", ssidEfektif.c_str());
+  else Serial.println("Wi-Fi utama belum diatur.");
+  if (ssidCadangan.length() > 0) Serial.printf("Wi-Fi cadangan: %s\n", ssidCadangan.c_str());
+  if (gasEnabled) Serial.println("Pemanasan sensor gas 60 detik. Deteksi api plug-and-play aktif otomatis.");
   Serial.println("Serial: m = buzzer, b = kalibrasi gas, t = tes buzzer, w = atur Wi-Fi, h = bantuan");
 
   xTaskCreatePinnedToCore(tugasJaringan, "jaringan", 16384, nullptr, 1, nullptr, 0);

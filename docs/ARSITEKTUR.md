@@ -13,28 +13,32 @@ Sensor KY-026 (GPIO32)┘             ▲                                       
 ```
 
 - Semua keputusan alarm (bahaya, mute, katup, buzzer) dijalankan di ESP32 sehingga tetap bekerja saat internet mati.
-- Server menyimpan state terakhir, sampel 15 menit, kejadian, insiden, dan perintah terakhir di memori + `backend/state/live.json` (live) atau memori saja (demo).
-- Dashboard membuka koneksi SSE `/api/stream`; setiap telemetri/perubahan langsung di-push ke semua klien.
+- Server menyimpan state terakhir, sampel mentah 15 menit, arsip agregat per menit hingga 24 jam, kejadian, insiden, dan perintah terakhir di memori + `backend/state/live.json` (live) atau memori saja (demo). Langganan Web Push dan kunci VAPID disimpan di `backend/state/push.json`.
+- Dashboard membuka koneksi SSE `/api/stream`; setiap telemetri/perubahan langsung di-push ke semua klien. Grafik rentang panjang (1j/6j/24j) mengambil `/api/samples?range=...` yang digabung dari arsip menit + sampel mentah lalu di-downsample (maks ±480 titik).
+- Notifikasi push: `store.log()` memanggil hook `push.sendEvent()` untuk kejadian penting (bahaya, pulih, buzzer, katup manual, kalibrasi, perintah gagal, perangkat terputus/reboot); service worker `dashboard/sw.js` menampilkan notifikasi dan membuka dashboard saat diketuk.
 
 ## Protokol perangkat (`POST /api/alat`)
 
 Header wajib: `X-Kunci-Alat: <KUNCI_ALAT>` dan `Content-Type: application/json`.
 
-Contoh body telemetri (v2.2):
+Contoh body telemetri (v2.3):
 
 ```json
 {
-  "fw": "2.2.0", "id": "esp32-01",
+  "fw": "2.3.0", "id": "esp32-01",
   "gas": 912, "gasBaseline": 900, "gasDelta": 12, "gasMargin": 150, "gasEnabled": true,
-  "api": 4095, "flameThreshold": 1500, "flameEnabled": false,
+  "api": 4095, "flameThreshold": 1500, "flameEnabled": true,
   "warmup": false, "warmupLeft": 0,
   "adaGas": false, "adaApi": false, "bahaya": false,
   "buzzerMuted": false, "buzzerNyala": false,
-  "valveTutup": false, "valveManual": false,
-  "uptime": 120, "rssi": -58, "ip": "192.168.1.50", "ssid": "RumahNet",
+  "valveTutup": false, "valveManual": false, "relayNyala": true,
+  "uptime": 120, "rssi": -58, "ip": "192.168.1.50", "ssid": "Iq jongkok",
   "cmdId": 0, "cmdOk": true
 }
 ```
+
+- `flameEnabled` selalu `true` pada firmware v2.3+ (plug-and-play). Saat KY-026 dicopot, `bacaApi()` memakai pull-up internal untuk mendeteksi pin melayang dan melaporkan `api: 4095` (aman), sehingga tidak ada alarm palsu; saat sensor dipasang, pembacaan ADC asli dipakai.
+- `relayNyala` = status relay fisik (`!valveTutup`): `true` = relay aktif/katup terbuka, `false` = relay OFF/katup tertutup (fail-safe untuk solenoid NC dengan `RELAY_ACTIVE_LOW = true`). Server tetap kompatibel dengan firmware lama yang tidak mengirim `relayNyala` (fallback `!valveTutup`).
 
 Balasan server:
 
@@ -79,9 +83,13 @@ Satu perintah menunggu (pending) pada satu waktu; timeout 8 detik bila perangkat
 | `POST /api/login` | publik | `{username, password}` → cookie `lpg_session` HttpOnly |
 | `POST /api/logout` | sesi | Hapus sesi, tutup SSE |
 | `GET /api/state` | sesi | Snapshot lengkap: device, telemetry, command, events (80), incidents (40), summary, demoScenario |
-| `GET /api/samples?range=1m\|5m\|15m` | sesi | Sampel sensor untuk grafik |
+| `GET /api/samples?range=1m\|5m\|15m\|1j\|6j\|24j` | sesi | Sampel sensor untuk grafik; rentang panjang memakai arsip bucket per menit + downsampling |
 | `GET /api/stream` | sesi | SSE event `state` setiap perubahan + heartbeat 15 detik |
 | `POST /api/command` | operator | `{cmd}` → 202 / 409 dengan pesan jelas |
+| `GET /api/push/key` | sesi | Status push: `enabled`, `publicKey` VAPID, jumlah pelanggan total & milik user |
+| `POST /api/push/subscribe` | sesi | Simpan/perbarui langganan PushManager (`{subscription}`) milik user |
+| `POST /api/push/unsubscribe` | sesi | Hapus langganan berdasarkan `endpoint` |
+| `POST /api/push/test` | sesi | Kirim notifikasi uji ke perangkat milik user (409 bila belum ada langganan, 502 bila pengiriman gagal) |
 | `POST /api/demo/scenario` | operator (demo) | `{gas?, api?}` hanya mode demo |
 | `POST /api/alat` | kunci alat | Telemetri perangkat → balasan perintah |
 | `GET /healthz` | publik | Health check Render |
@@ -101,11 +109,12 @@ Saat kembali aman, insiden ditutup otomatis. Jika perangkat restart di tengah ba
 
 ## Mode setup Wi-Fi perangkat
 
-- Firmware menyimpan konfigurasi di NVS: namespace `wifi` key `jaringan` (`{char nama[33]; char sandi[64];}` — kompatibel firmware lama), namespace `lpg` key `kunci`, `server`, `baseline`.
-- Hotspot `LPG-Guard-Setup` (AP+STA, IP `192.168.4.1`) menjalankan WebServer (`/`, `/scan`, `/save`) + DNSServer captive portal. Halaman setup ada di `setup_page.h`; font Plus Jakarta Sans & Barlow Condensed di-embed sebagai data URI agar tampil sama seperti dashboard tanpa internet.
+- Firmware menyimpan konfigurasi di NVS: namespace `wifi` key `jaringan` (utama) dan `jaringan2` (cadangan), keduanya `{char nama[33]; char sandi[64];}` — kompatibel firmware lama; namespace `lpg` key `kunci`, `server`, `baseline`.
+- Saat menyimpan Wi-Fi baru lewat portal, profil utama lama otomatis digeser ke `jaringan2`. Saat boot, firmware mencoba utama ±14 detik lalu cadangan ±14 detik; bila keduanya gagal, masuk mode setup. Saat koneksi terputus, firmware mencoba berpindah profil setelah ±20 detik dan membuka mode setup setelah 60 detik.
+- Hotspot `LPG-Guard-Setup` (AP+STA, IP `192.168.4.1`) menjalankan WebServer (`/`, `/scan`, `/save`) + DNSServer captive portal wildcard. Endpoint probe captive portal (Android `/generate_204`, iOS `/hotspot-detect.html`, Windows `/connecttest.txt`, dll.) diarahkan 302 ke `http://lpg.guard/` agar halaman setup terbuka otomatis; `http://lpg.guard` juga resolve ke portal karena DNS wildcard. Halaman setup ada di `setup_page.h`; font Plus Jakarta Sans & Barlow Condensed di-embed sebagai data URI agar tampil sama seperti dashboard tanpa internet.
 - Perintah `wifi_setup` ditunggu sampai ack POST selesai baru ESP32 masuk mode AP, sehingga dashboard menerima konfirmasi berhasil sebelum perangkat offline.
 - Event kontrol dari dashboard mencatat pelaku, mis. “Buzzer dimatikan (oleh operator melalui dashboard)” yang tampil di panel Notifikasi.
-- Pemicu: belum ada Wi-Fi, gagal connect 25 detik saat boot, Wi-Fi putus > 60 detik, 3× HTTP 401 (kunci salah), perintah `wifi_setup` (ditunda 1,5 detik agar ack terkirim), atau serial `w`.
+- Pemicu mode setup: belum ada Wi-Fi, gagal connect kedua profil saat boot (±28 detik), Wi-Fi putus > 60 detik, 3× HTTP 401 (kunci salah), perintah `wifi_setup` (ditunda agar ack terkirim), atau serial `w`.
 - Jika sedang bahaya, permintaan masuk mode setup ditunda sampai aman.
 
 ## Struktur data tersimpan (`backend/state/live.json`)
@@ -115,6 +124,7 @@ Saat kembali aman, insiden ditutup otomatis. Jika perangkat restart di tengah ba
   "latest": { "...telemetri + receivedAt": "..." },
   "lastSeen": 1797447905000,
   "samples": [{ "t": 1797447905000, "gas": 912, "api": 4095, "bahaya": false }],
+  "buckets": [{ "t": 1797447840000, "gasSum": 48600, "gasCount": 54, "apiSum": 221130, "apiCount": 54, "bahaya": false }],
   "events": [{ "id": "ev-1", "at": "...", "type": "alarm", "level": "ok", "title": "...", "detail": "..." }],
   "incidents": [{ "id": "inc-1", "startedAt": 1797447905000, "endedAt": 1797447910000, "causes": ["gas"] }],
   "lastCommand": { "id": 1797447905, "cmd": "mute", "ok": true },
@@ -126,4 +136,11 @@ Saat kembali aman, insiden ditutup otomatis. Jika perangkat restart di tengah ba
 
 ## Tes otomatis
 
-`npm test` menjalankan `backend/test/server.test.js` dengan `node:test` dan jam palsu deterministik (16 tes): autentikasi/role, keamanan rahasia, validasi frame, sensor api nonaktif, alur bahaya → mute → pulih otomatis, kontrol katup, validasi perintah, offline/timeout, Origin, SSE, persistensi restart, insiden (termasuk reboot), `wifi_setup`, dan mode demo.
+`npm test` menjalankan `backend/test/server.test.js` dengan `node:test` dan jam palsu deterministik (18 tes): autentikasi/role, keamanan rahasia, validasi frame, sensor api nonaktif (kompatibilitas mundur), alur bahaya → mute → pulih otomatis, kontrol katup, validasi perintah, offline/timeout, Origin, SSE, persistensi restart, insiden (termasuk reboot), `wifi_setup`, mode demo, kunci & langganan notifikasi push, dan rentang grafik panjang 1j/6j/24j.
+
+## Notifikasi push (Web Push)
+
+- Dependensi `web-push` membuat kunci VAPID (atau memakai env `LIVE_VAPID_PUBLIC`/`LIVE_VAPID_PRIVATE`/`LIVE_VAPID_SUBJECT`) dan mengirim payload JSON ke endpoint PushManager. Kunci + langganan disimpan di `backend/state/push.json` (diabaikan git).
+- Browser mendaftarkan service worker `/sw.js` (scope root). `PushManager.subscribe` memakai kunci publik dari `/api/push/key`; langganan dikirim ke `/api/push/subscribe` dengan cookie sesi. Saat dashboard dibuka, klien otomatis menyinkronkan ulang langganan (dan membuat ulang jika kunci VAPID server berubah karena restart Render).
+- Kategori notifikasi penting dikirim dengan `urgency: high` (bahaya) dan `tag` unik kejadian; event rutin (pemanasan, sensor gas siap, perangkat terhubung, auto-valve) disaring agar tidak spam. Langganan yang kedaluwarsa (HTTP 404/410) dihapus otomatis.
+- iOS 16.4+ hanya mengizinkan Web Push pada PWA yang dipasang ke Layar Utama (Safari → Bagikan → Tambah ke Layar Utama) dan diakses lewat HTTPS; UI mendeteksi kondisi ini dan menampilkan panduan.
