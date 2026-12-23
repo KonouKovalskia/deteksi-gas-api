@@ -1,4 +1,4 @@
-import { check } from '../../dashboard/guard.js';
+import { check, valveOpenBlock } from '../../dashboard/guard.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fail } from './errors.js';
@@ -37,8 +37,8 @@ const LABELS = {
 const REJECT_HINT = {
   mute: 'Buzzer sudah tidak berbunyi atau kondisi sudah aman.',
   unmute: 'Tidak ada alarm aktif.',
-  valve_open: 'Katup hanya bisa dibuka setelah gas dan api tidak terdeteksi.',
-  valve_close: 'Katup sudah dalam keadaan tertutup.',
+  valve_open: 'Periksa alarm dan kesiapan sensor di Monitor.',
+  valve_close: 'Periksa perintah relay di Monitor.',
   buzzer_test: 'Tes buzzer tidak dijalankan saat bahaya aktif.',
   calibrate: 'Kalibrasi membutuhkan sensor gas yang siap dan kondisi aman.',
   wifi_setup: 'Mode atur Wi-Fi tidak bisa dibuka saat bahaya aktif.',
@@ -188,7 +188,7 @@ function normalizeFrame(raw, deviceId) {
     ip: raw.ip || '',
     ssid: raw.ssid || '',
     cmdId: raw.cmdId || 0,
-    cmdOk: raw.cmdOk !== false,
+    cmdOk: raw.cmdOk === true,
   };
 }
 
@@ -437,15 +437,20 @@ export class Store {
     const p = this.pending;
     this.pending = null;
     const now = this.now();
+    const valve = p.cmd === 'valve_open' || p.cmd === 'valve_close';
+    const mismatch = valve && f.cmdOk && (f.valveTutup !== (p.cmd === 'valve_close') || f.relayNyala === f.valveTutup);
     this.lastCommand = {
       id: p.id,
       cmd: p.cmd,
-      ok: f.cmdOk,
+      ok: f.cmdOk && !mismatch,
+      ...(mismatch ? { reason: 'Status relay tidak sesuai dengan perintah. Periksa perangkat.' } : {}),
       by: p.by,
       at: iso(now),
       timeout: false,
     };
-    if (!f.cmdOk) {
+    if (mismatch) {
+      this.log('control', 'warn', 'Periksa relay katup', this.lastCommand.reason);
+    } else if (!f.cmdOk) {
       const hint = REJECT_HINT[p.cmd] ? ` ${REJECT_HINT[p.cmd]}` : '';
       this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, `Ditolak perangkat.${hint}`.trim());
     } else if (p.cmd==='configure'||p.cmd==='ota'){
@@ -626,15 +631,17 @@ export class Store {
 
     if (base && base.valveTutup !== f.valveTutup) {
       if (f.valveTutup) {
-        if (f.bahaya && !f.valveManual) {
-          this.log('control', 'warn', 'Katup ditutup otomatis', 'Karena gas atau api terdeteksi.');
+        if (f.bahaya || f.pendingAlarm) {
+          this.log('control', 'warn', 'Perintah tutup otomatis', 'ESP32 memerintahkan relay OFF karena alarm.');
+        } else if (this.lastActor?.cmd === 'valve_close') {
+          this.log('control', 'info', 'Perintah tutup manual', `Relay OFF${this.actorText('valve_close')}.`);
         } else {
-          this.log('control', 'info', 'Katup ditutup manual', `Ditutup manual${this.actorText('valve_close')}.`);
+          this.log('control', 'info', 'Perintah tutup katup', 'ESP32 melaporkan perintah relay OFF.');
         }
-      } else if (base.bahaya && !f.bahaya) {
-        this.log('control', 'ok', 'Katup dibuka otomatis', 'Kondisi sudah aman.');
+      } else if (this.lastActor?.cmd === 'valve_open') {
+        this.log('control', 'info', 'Perintah buka manual', `Relay ON${this.actorText('valve_open')}.`);
       } else {
-        this.log('control', 'info', 'Katup dibuka', `Dibuka lewat panel kendali${this.actorText('valve_open')}.`);
+        this.log('control', 'warn', 'Perintah buka tanpa konfirmasi operator', 'ESP32 melaporkan perintah relay ON. Periksa perangkat.');
       }
     }
 
@@ -704,6 +711,19 @@ export class Store {
     const rebooted = !!prev && f.uptime + 5 < prev.uptime;
 
     this.resolveCommand(f);
+    // Recheck on the device poll. Never deliver an old open request after an alarm or reset.
+    if (this.pending?.cmd === 'valve_open') {
+      const p = this.pending;
+      const expired = now - p.at >= this.commandTtlMs;
+      const reason = expired ? 'Waktu konfirmasi habis.' :
+        rebooted || !wasOnline || now - this.lastSeen > this.onlineMs ? 'Koneksi ESP32 berubah.' :
+        valveOpenBlock(f);
+      if (reason) {
+        this.pending = null;
+        this.lastCommand = { id: p.id, cmd: p.cmd, by: p.by, at: iso(now), ok: false, timeout: expired, reason };
+        this.log('control', 'warn', 'Permintaan buka dibatalkan', reason);
+      }
+    }
 
     if (!wasOnline) {
       this.log(
@@ -823,9 +843,13 @@ export class Store {
     const t = this.latest;
 
     let payload;
+    if (cmd === 'valve_open') {
+      const reason = valveOpenBlock(t);
+      if (reason) fail(409, reason);
+    }
     if(t.pendingAlarm && !['mute','valve_close'].includes(cmd))fail(409,'Akui alarm terlebih dahulu.');
     if(t.cfg && t.progress>0 && !['mute','unmute','valve_close'].includes(cmd))fail(409,'Pembaruan berlangsung.');
-    if(t.cfg && ['calibrate','valve_open','configure','ota'].includes(cmd) &&
+    if(t.cfg && ['calibrate','configure','ota'].includes(cmd) &&
        (!t.stable||t.fault||t.warmup||t.bahaya))fail(409,'Tunggu sinyal stabil dan alarm selesai.');
     if(cmd==='configure'||cmd==='ota'){
       if(!t.cfg||this.demo||!t.valveManual||!t.valveTutup)fail(409,'Perlu firmware kompatibel dan katup ditutup manual.');
@@ -845,10 +869,7 @@ export class Store {
       if (!t.bahaya) fail(409, 'Tidak ada alarm aktif.');
       if (!t.buzzerMuted) fail(409, 'Buzzer sedang berbunyi.');
     } else if (cmd === 'valve_close') {
-      if (t.valveTutup) fail(409, 'Katup sudah tertutup.');
-    } else if (cmd === 'valve_open') {
-      if (t.bahaya) fail(409, 'Katup tidak bisa dibuka saat gas atau api masih terdeteksi.');
-      if (!t.valveTutup) fail(409, 'Katup sudah terbuka.');
+      if (t.valveTutup) fail(409, 'Perintah tutup sudah aktif.');
     } else if (cmd === 'buzzer_test') {
       if (t.bahaya) fail(409, 'Buzzer sedang berbunyi karena bahaya.');
     } else if (cmd === 'calibrate') {
@@ -1037,6 +1058,7 @@ export class Store {
         id: this.deviceId,
         location: this.location,
         online: this.online,
+        onlineMs: this.onlineMs,
         ageMs: this.latest ? Math.max(0, now - this.lastSeen) : null,
       },
       telemetry: this.latest,

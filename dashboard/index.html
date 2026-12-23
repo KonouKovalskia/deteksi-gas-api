@@ -16,7 +16,7 @@
   <script src="/theme-boot.js"></script>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" id="modern-css" href="/modern.css">
-  <script src="/app.js" defer></script>
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -71,7 +71,7 @@
         </div>
         <p class="hero-kicker">Sistem pemantauan rumah</p>
         <div class="classic-only"><h1 class="login-title">Waspada gas.<br><span>Tenang kendali.</span></h1>
-        <p class="login-sub">Pantau sensor gas dan api ESP32 dari HP atau laptop. Buzzer bisa dimatikan kapan saja, katup menutup otomatis, dan insiden tersimpan meski buzzer dimatikan.</p>
+        <p class="login-sub">Pantau sensor gas dan api ESP32 dari HP atau laptop. Buzzer bisa dimatikan kapan saja, ESP32 mengirim perintah tutup otomatis, dan insiden tersimpan meski buzzer dimatikan.</p>
         <ul class="login-features">
           <li>
             <span class="feature-ico"><svg><use href="#i-bell-off"/></svg></span>
@@ -237,7 +237,7 @@
                     <div class="mini-tile" id="tile-valve" data-tone="neutral">
                       <svg class="tile-icon modern-only" aria-hidden="true"><use href="#i-valve"/></svg>
                       <span class="val" id="tile-valve-val">—</span>
-                      <span class="lbl">Katup gas</span>
+                      <span class="lbl">Perintah katup</span>
                       <span class="sub" id="tile-valve-sub">Menunggu data</span>
                     </div>
                     <div class="mini-tile" id="tile-gas" data-tone="neutral">
@@ -458,7 +458,7 @@
                 <article class="card valve-card" id="valve-card">
                   <div class="valve-tile" id="valve-tile" data-tone="open">
                     <div class="valve-tile-text">
-                      <span class="valve-tile-label">Katup gas</span>
+                      <span class="valve-tile-label">Perintah katup</span>
                       <strong class="valve-tile-state" id="valve-title">—</strong>
                       <span class="valve-tile-desc" id="valve-desc">Menunggu data perangkat.</span>
                     </div>
@@ -469,7 +469,7 @@
                     <span class="tag" id="valve-badge">—</span>
                   </div>
                   <button type="button" id="valve-btn" class="btn btn-ghost btn-block" disabled>Tutup katup</button>
-                  <p class="control-note" id="valve-note">Menutup otomatis saat gas atau api terdeteksi.</p>
+                  <p class="control-note" id="valve-note">Posisi fisik katup tidak diukur.</p>
                 </article>
 
                 <article class="card demo-card" id="demo-card" hidden>
@@ -648,7 +648,7 @@
                   <div class="info-row"><dt>Alamat IP</dt><dd id="info-ip">—</dd></div>
                   <div class="info-row"><dt>Jaringan Wi-Fi</dt><dd id="info-ssid">—</dd></div>
                   <div class="info-row"><dt>Sinyal Wi-Fi</dt><dd id="info-rssi">—</dd></div>
-                  <div class="info-row"><dt>Status relay (GPIO27)</dt><dd id="info-relay">—</dd></div>
+                  <div class="info-row"><dt>Perintah relay (GPIO27)</dt><dd id="info-relay">—</dd></div>
                   <div class="info-row"><dt>Data terakhir</dt><dd id="info-last">—</dd></div>
                   <div class="info-row"><dt>Sumber data</dt><dd id="info-source">—</dd></div>
                 </dl>
@@ -714,9 +714,9 @@
                 </div>
               </div>
               <ol class="guide-list">
-                <li><span class="guide-num">1</span><div><strong>Bahaya.</strong> Gas atau api melewati ambang: status merah, katup gas menutup otomatis. Buzzer gas berbunyi <em>tititititi</em> cepat, api berbunyi <em>tiiitt tiiitt</em> panjang.</div></li>
+                <li><span class="guide-num">1</span><div><strong>Bahaya.</strong> Gas atau api melewati ambang: status merah, ESP32 memberi perintah tutup otomatis. Buzzer gas berbunyi <em>tititititi</em> cepat, api berbunyi <em>tiiitt tiiitt</em> panjang.</div></li>
                 <li><span class="guide-num">2</span><div><strong>Matikan Buzzer.</strong> Suara langsung berhenti, tetapi status tetap merah sampai gas atau api benar-benar hilang.</div></li>
-                <li><span class="guide-num">3</span><div><strong>Konfirmasi alarm.</strong> Pada v2.4 buzzer terus berbunyi sampai dimatikan. Katup tetap tertutup sampai dibuka operator.</div></li>
+                <li><span class="guide-num">3</span><div><strong>Konfirmasi alarm.</strong> Pada v2.4 buzzer terus berbunyi sampai dimatikan. Perintah tutup tetap aktif sampai operator meminta buka.</div></li>
                 <li><span class="guide-num">4</span><div><strong>Perangkat terputus.</strong> Data terakhir ditandai dan tombol kontrol dinonaktifkan sampai ESP32 terhubung kembali. Alarm lokal di ESP32 tetap bekerja.</div></li>
               </ol>
             </article>
@@ -888,7 +888,7 @@
                     <li><span class="guide-num">1</span><div><strong>Ambang gas.</strong> Alarm aktif bila kenaikan ADC melebihi <span class="mono-inline" id="info-page-gas-margin">—</span> dari baseline. Status sensor pulih setelah pembacaan turun dan stabil. Suara v2.4 perlu dimatikan manual.</div></li>
                     <li><span class="guide-num">2</span><div><strong>Sensor api plug-and-play.</strong> Pasang KY-026 ke GPIO32 (VCC 3V3, GND, AO)—otomatis terdeteksi tanpa ubah firmware. Pembacaan 4095 juga bisa berarti sensor terlepas. Batas: <span class="mono-inline" id="info-page-flame">—</span>.</div></li>
                     <li><span class="guide-num">3</span><div><strong>Buzzer.</strong> Gas berbunyi cepat <em>tititititi</em>, api berbunyi panjang <em>tiiitt tiiitt</em>. Tombol Matikan Buzzer membisukan suara untuk kejadian itu; kejadian baru berbunyi lagi.</div></li>
-                    <li><span class="guide-num">4</span><div><strong>Katup.</strong> Relay menutup otomatis saat bahaya. Pada versi 2.4 operator perlu membuka kembali setelah verifikasi.</div></li>
+                    <li><span class="guide-num">4</span><div><strong>Katup.</strong> ESP32 memerintahkan relay OFF saat bahaya. Pada versi 2.4 operator perlu membuka kembali setelah verifikasi.</div></li>
                   </ol>
                 </article>
 
