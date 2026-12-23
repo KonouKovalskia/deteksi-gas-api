@@ -134,7 +134,7 @@ export function createApp({
     filePath = join(dataDir, 'live.json');
   }
 
-  const push = createPush({ dataDir: demo ? null : dataDir, env, demo });
+  const push = createPush({ dataDir: demo ? null : dataDir, env, demo, cloud });
   let release;
   const store = new Store({ demo, filePath, now, location, deviceId, onlineMs, commandTtlMs });
   store.cloud = cloud;
@@ -364,6 +364,8 @@ export function createApp({
     if (route === '/push/key' && method === 'GET') {
       return sendJson(res, 200, {
         enabled: push.enabled,
+        persistence: push.persistence,
+        deviceTest: true,
         publicKey: push.publicKey,
         subscribers: push.count(),
         mine: push.countFor(session.name),
@@ -373,18 +375,22 @@ export function createApp({
     if (route === '/push/subscribe' && method === 'POST') {
       const body = await readJson(req);
       if (!push.subscribe(body.subscription, session.name)) fail(400, 'Data langganan notifikasi tidak valid.');
-      return sendJson(res, 201, { ok: true, mine: push.countFor(session.name), subscribers: push.count() });
+      await push.flush();
+      return sendJson(res, 201, { ok: true, persistence: push.persistence, mine: push.countFor(session.name), subscribers: push.count() });
     }
 
     if (route === '/push/unsubscribe' && method === 'POST') {
       const body = await readJson(req);
       if (typeof body.endpoint !== 'string') fail(400, 'Endpoint langganan tidak valid.');
-      push.unsubscribe(body.endpoint);
+      push.unsubscribe(body.endpoint, session.name);
+      await push.flush();
       return sendJson(res, 200, { ok: true, mine: push.countFor(session.name), subscribers: push.count() });
     }
 
     if (route === '/push/test' && method === 'POST') {
-      const result = await push.test(session.name);
+      const body = req.headers['content-type']?.includes('application/json') ? await readJson(req) : {};
+      if ('endpoint' in body && (typeof body.endpoint !== 'string' || !body.endpoint)) fail(400, 'Perangkat tidak valid.');
+      const result = await push.test(session.name, body.endpoint);
       if (!result.total) fail(409, 'Aktifkan notifikasi di perangkat ini terlebih dahulu.');
       if (!result.sent) {
         fail(502, 'Gagal mengirim notifikasi uji. Matikan lalu aktifkan ulang notifikasi di perangkat ini.');
@@ -499,6 +505,7 @@ export function createApp({
     }
     streams.clear();
     store.close();
+    await push.flush();
     await store.closeCloud().catch(() => {});
     if (server.listening) {
       await new Promise((resolveClose) => {
@@ -528,7 +535,10 @@ export async function start() {
       const dataDir = resolve(HERE, '..', env.DATA_DIR || 'state');
       const cloud = createCloud(env);
       app = createApp({ env, demo: false, dataDir, cloud });
-      if (cloud) await app.store.loadCloud();
+      if (cloud) {
+        await app.store.loadCloud();
+        await app.push.restore();
+      }
     }
   } catch (err) {
     console.error('Gagal memulai LPG Guard:', err.message);
