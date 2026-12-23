@@ -1125,16 +1125,33 @@ function wifiSetupActive() {
   return elapsed >= 0 && elapsed < 15 * 60_000;
 }
 
+function telemetryCauses(t) {
+  if (!t) return [];
+  const live = [];
+  if (t.adaGas) live.push('gas');
+  if (t.adaApi) live.push('api');
+  if (live.length) return live;
+  if (t.pendingAlarm) {
+    const latched = [];
+    if (t.pendingAlarm & 1) latched.push('gas');
+    if (t.pendingAlarm & 2) latched.push('api');
+    return latched;
+  }
+  return [];
+}
+
 function causePhrase(t) {
-  if (t.adaGas && t.adaApi) return 'Gas dan api terdeteksi';
-  if (t.adaApi) return 'Api terdeteksi';
-  return 'Gas terdeteksi';
+  const causes = telemetryCauses(t);
+  if (causes.length === 2) return 'Gas dan api terdeteksi';
+  if (causes.includes('api')) return 'Api terdeteksi';
+  if (causes.includes('gas')) return 'Gas terdeteksi';
+  return 'Alarm tersimpan';
 }
 
 function causeShort(t) {
-  if (t.adaGas && t.adaApi) return 'gas dan api';
-  if (t.adaApi) return 'api';
-  return 'gas';
+  const causes = telemetryCauses(t);
+  if (causes.length === 2) return 'gas dan api';
+  return causes[0] || 'alarm';
 }
 
 function isOperator() {

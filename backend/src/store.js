@@ -602,7 +602,7 @@ export class Store {
           'Buzzer dimatikan',
           `Suara dibisukan${this.actorText('mute')}. Status bahaya tetap aktif sampai sensor kembali normal.`,
         );
-      } else {
+      } else if (this.lastActor?.cmd === 'unmute') {
         const active = this.activeIncident();
         if (active) {
           active.acknowledgedAt = null;
@@ -613,6 +613,13 @@ export class Store {
           'info',
           'Buzzer dinyalakan lagi',
           `Buzzer akan berbunyi selama bahaya masih terdeteksi${this.actorText('unmute')}.`,
+        );
+      } else {
+        this.log(
+          'control',
+          'warn',
+          'Buzzer berbunyi lagi',
+          'Sumber bahaya baru terdeteksi setelah alarm diakui. Tekan Matikan Buzzer untuk membisukan kembali.',
         );
       }
     }

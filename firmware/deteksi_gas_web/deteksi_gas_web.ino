@@ -100,7 +100,7 @@ const unsigned long WIFI_DOWN_SWITCH_MS     = 20000;
 const unsigned long WIFI_DOWN_SETUP_MS      = 60000;
 const unsigned long SETUP_TIMEOUT_MS        = 300000;
 
-const char FIRMWARE[] = "2.4.0";
+const char FIRMWARE[] = "2.4.1";
 
 extern const char ROOT_CA[];
 
@@ -150,6 +150,8 @@ bool gasAktif = false;
 bool apiAktif = false;
 unsigned long gasClearSince = 0;
 unsigned long apiClearSince = 0;
+unsigned long apiTriggerSince = 0;
+const unsigned long API_TRIGGER_MS = 150;
 bool bahaya = false;
 bool buzzerMuted = false;
 bool valveManual = true;
@@ -622,20 +624,30 @@ void bacaSensor() {
   if (!flameEnabled) {
     apiAktif = false;
     apiClearSince = 0;
+    apiTriggerSince = 0;
   } else {
     bool trigger = apiValue < FLAME_THRESHOLD;
     bool clearEnough = apiValue >= (FLAME_THRESHOLD + FLAME_HYSTERESIS);
     if (trigger) {
-      apiAktif = true;
+      if (!apiAktif) {
+        if (!apiTriggerSince) apiTriggerSince = millis();
+        if (millis() - apiTriggerSince >= API_TRIGGER_MS) {
+          apiAktif = true;
+          apiTriggerSince = 0;
+        }
+      }
       apiClearSince = 0;
-    } else if (apiAktif && clearEnough) {
-      if (!apiClearSince) apiClearSince = millis();
-      if (millis() - apiClearSince >= FLAME_CLEAR_MS) {
-        apiAktif = false;
+    } else {
+      apiTriggerSince = 0;
+      if (apiAktif && clearEnough) {
+        if (!apiClearSince) apiClearSince = millis();
+        if (millis() - apiClearSince >= FLAME_CLEAR_MS) {
+          apiAktif = false;
+          apiClearSince = 0;
+        }
+      } else if (!apiAktif || !clearEnough) {
         apiClearSince = 0;
       }
-    } else if (!apiAktif || !clearEnough) {
-      apiClearSince = 0;
     }
   }
 

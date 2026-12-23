@@ -18,7 +18,8 @@ int readAverage(int,int){return raw;}
 int bacaApi(){return flame;}
 bool warmup,gasAktif,apiAktif,bahaya,trial,modeSetup,valveManual,abortUpdate,buzzerMuted;
 bool gasEnabled=true,flameEnabled=true;
-uint32_t apiClearSince,gasClearSince;
+uint32_t apiClearSince,gasClearSince,apiTriggerSince;
+const unsigned long API_TRIGGER_MS=150;
 const int PIN_GAS=34;
 void sample(){
 ''' +ino[ino.index('  gasValue = gasEnabled ? readAverage'):ino.index('void kendalikanKeluaran()')] +'''
@@ -32,9 +33,10 @@ int main(){
  raw=282;sample();raw=281;sample();now+=3000;sample();
  assert(!bahaya&&audible.pending==1);
  audible.acknowledge();flame=1500;sample();assert(!bahaya);
- flame=1499;sample();assert(apiAktif&&audible.pending==2);
+ flame=1499;sample();assert(!apiAktif);now+=149;sample();assert(!apiAktif);now++;sample();assert(apiAktif&&audible.pending==2);
  flame=1650;sample();now+=999;sample();assert(apiAktif);
  now++;sample();assert(!apiAktif&&audible.pending==2);
+ flame=1499;sample();now+=100;flame=4095;sample();now+=200;sample();assert(!apiAktif);
  audible.acknowledge();raw=0;sample();now+=1000;sample();assert(samples.fault&&bahaya);
  cfg.v[1]=200;assert(cfg.limit(161)==361);
  cfg.v[0]=1;cfg.v[1]=400;assert(cfg.limit(161)==400);

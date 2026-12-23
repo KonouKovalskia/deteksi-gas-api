@@ -1,6 +1,6 @@
 # LPG Guard 2.4 • Uji meja tanpa LPG
 
-Versi 2.4.0 build 2400 ini sudah di-merge ke `main` (PR #5), aktif di Render, dan terpasang di ESP32 fisik (uji meja tanpa LPG: boot, Wi-Fi Iq jongkok, telemetri, pengaturan dari HP, NVS, buzzer test, kalibrasi). Jangan gunakan prototipe sebagai sistem keselamatan LPG. Semua pengujian fisik perlu dilakukan tanpa LPG, gas korek, nyala api atau aliran bahan bakar. Gunakan simulasi masukan terkontrol di laboratorium.
+Versi 2.4.1 build 2401 ini sudah di-merge ke `main`, aktif di Render, dan terpasang di ESP32 fisik (uji meja tanpa LPG: boot, Wi-Fi Iq jongkok, telemetri, pengaturan dari HP, NVS, buzzer test, kalibrasi). Build 2401 menambahkan debounce 150 ms pemicu api agar lonjakan noise sesaat tidak memicu alarm/buzzer baru setelah mute. Jangan gunakan prototipe sebagai sistem keselamatan LPG. Semua pengujian fisik perlu dilakukan tanpa LPG, gas korek, nyala api atau aliran bahan bakar. Gunakan simulasi masukan terkontrol di laboratorium.
 
 ## Urutan pemasangan
 

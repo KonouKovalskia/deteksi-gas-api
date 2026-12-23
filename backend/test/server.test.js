@@ -951,6 +951,30 @@ test('penyimpanan cloud menyimpan dan memuat ulang insiden serta kejadian',async
  } finally { await second.app.close(); }
 });
 
+test('sumber baru setelah mute membunyikan buzzer lagi dengan log yang jelas',async()=>{
+ const {app,base}=await startApp();
+ try{
+  const op=await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+  const gas={...enhanced(),pendingAlarm:1,adaGas:true,bahaya:true,buzzerNyala:true,valveTutup:true,valveManual:true};
+  await postFrame(base,gas);
+  const r=await command(base,op,'mute');assert.equal(r.status,202);
+  const aid=(await r.json()).command.id;
+  await postFrame(base,{...gas,pendingAlarm:0,buzzerMuted:true,buzzerNyala:false,cmdId:aid,cmdOk:true});
+  const api={...gas,pendingAlarm:2,adaGas:true,adaApi:true,flameEnabled:true,bahaya:true,buzzerMuted:false,buzzerNyala:true};
+  await postFrame(base,api);
+  const s=await getState(base,op);
+  assert.equal(s.telemetry.pendingAlarm,2);
+  assert.equal(s.telemetry.buzzerMuted,false);
+  assert.ok(s.events.some((e)=>e.title==='Buzzer berbunyi lagi'));
+  const r2=await command(base,op,'mute');assert.equal(r2.status,202);
+  const aid2=(await r2.json()).command.id;
+  await postFrame(base,{...api,pendingAlarm:0,adaApi:true,adaGas:true,bahaya:true,buzzerMuted:true,buzzerNyala:false,cmdId:aid2,cmdOk:true});
+  const s2=await getState(base,op);
+  assert.equal(s2.telemetry.buzzerMuted,true);
+  assert.equal(s2.telemetry.pendingAlarm,0);
+ }finally{await app.close();}
+});
+
 test('pengakuan alarm terkunci tercatat pada insiden setelah sensor pulih',async()=>{
  const {app,base}=await startApp();
  try{
