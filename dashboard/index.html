@@ -70,15 +70,15 @@
         </div>
         <p class="hero-kicker">Panel pemantau gas &amp; api</p>
         <h1 class="login-title">Waspada gas.<br><span>Tenang kendali.</span></h1>
-        <p class="login-sub">Pantau sensor gas dan api ESP32 dari HP atau laptop. Buzzer bisa dimatikan kapan saja, katup menutup otomatis, dan alarm kembali hijau sendiri begitu kondisi aman.</p>
+        <p class="login-sub">Pantau sensor gas dan api ESP32 dari HP atau laptop. Buzzer bisa dimatikan kapan saja, katup menutup otomatis, dan insiden tersimpan meski buzzer dimatikan.</p>
         <ul class="login-features">
           <li>
             <span class="feature-ico"><svg><use href="#i-bell-off"/></svg></span>
-            <span><strong>Matikan buzzer sekali tekan</strong><small>Suara berhenti tanpa mengunci alarm.</small></span>
+            <span><strong>Matikan buzzer sekali tekan</strong><small>Riwayat tetap tersimpan.</small></span>
           </li>
           <li>
             <span class="feature-ico"><svg><use href="#i-shield"/></svg></span>
-            <span><strong>Pulih otomatis</strong><small>Hijau lagi begitu gas dan api hilang.</small></span>
+            <span><strong>Konfirmasi alarm</strong><small>Sejak v2.4 buzzer menunggu operator.</small></span>
           </li>
           <li>
             <span class="feature-ico"><svg><use href="#i-wifi"/></svg></span>
@@ -136,7 +136,7 @@
           <span class="login-help-ico"><svg><use href="#i-bell"/></svg></span>
           <p><strong>Banyak orang bisa memantau.</strong> Operator dapat mematikan buzzer &amp; mengatur katup; pemantau hanya melihat status dan notifikasi.</p>
         </div>
-        <p class="login-foot">LPG Guard v2.2 · Prototipe tugas Pemrograman Platform IoT</p>
+        <p class="login-foot">LPG Guard v2.4 · Prototipe tugas Pemrograman Platform IoT</p>
       </form>
     </section>
   </div>
@@ -542,7 +542,7 @@
               <div class="step-grid">
                 <div class="step-item">
                   <span class="step-num">1</span>
-                  <div><strong>Sambungkan HP ke hotspot</strong><small>Nama Wi-Fi: <span class="code-inline">LPG-Guard-Setup</span> (tanpa sandi).</small></div>
+                  <div><strong>Sambungkan HP ke hotspot</strong><small>Nama Wi-Fi: <span class="code-inline">LPG-Guard-Setup</span> (v2.4 memakai sandi setup dari USB).</small></div>
                 </div>
                 <div class="step-item">
                   <span class="step-num">2</span>
@@ -615,6 +615,7 @@
                   <p class="control-note" id="test-note"></p>
                   <div class="last-cmd" id="last-command-info">Belum ada perintah.</div>
                 </article>
+                <article id="guard-settings" class="card info-card"></article>
               </div>
             </div>
 
@@ -644,7 +645,7 @@
               <ol class="guide-list">
                 <li><span class="guide-num">1</span><div><strong>Bahaya.</strong> Gas atau api melewati ambang: status merah, katup gas menutup otomatis. Buzzer gas berbunyi <em>tititititi</em> cepat, api berbunyi <em>tiiitt tiiitt</em> panjang.</div></li>
                 <li><span class="guide-num">2</span><div><strong>Matikan Buzzer.</strong> Suara langsung berhenti, tetapi status tetap merah sampai gas atau api benar-benar hilang.</div></li>
-                <li><span class="guide-num">3</span><div><strong>Pulih otomatis.</strong> Begitu aman, status hijau lagi, buzzer siap untuk kejadian berikutnya, dan katup membuka otomatis. Tidak ada reset yang mengunci.</div></li>
+                <li><span class="guide-num">3</span><div><strong>Konfirmasi alarm.</strong> Pada v2.4 buzzer terus berbunyi sampai dimatikan. Katup tetap tertutup sampai dibuka operator.</div></li>
                 <li><span class="guide-num">4</span><div><strong>Perangkat terputus.</strong> Data terakhir ditandai dan tombol kontrol dinonaktifkan sampai ESP32 terhubung kembali. Alarm lokal di ESP32 tetap bekerja.</div></li>
               </ol>
             </article>
@@ -780,10 +781,10 @@
                     </div>
                   </div>
                   <ol class="guide-list">
-                    <li><span class="guide-num">1</span><div><strong>Ambang gas.</strong> Alarm aktif bila kenaikan ADC melebihi <span class="mono-inline" id="info-page-gas-margin">—</span> dari baseline. Alarm berhenti setelah pembacaan turun dan stabil.</div></li>
-                    <li><span class="guide-num">2</span><div><strong>Sensor api plug-and-play.</strong> Pasang KY-026 ke GPIO32 (VCC 3V3, GND, AO)—otomatis terdeteksi tanpa ubah firmware. Saat tidak terpasang, pin ditarik aman sehingga tidak alarm palsu. Batas: <span class="mono-inline" id="info-page-flame">—</span>.</div></li>
+                    <li><span class="guide-num">1</span><div><strong>Ambang gas.</strong> Alarm aktif bila kenaikan ADC melebihi <span class="mono-inline" id="info-page-gas-margin">—</span> dari baseline. Status sensor pulih setelah pembacaan turun dan stabil. Suara v2.4 perlu dimatikan manual.</div></li>
+                    <li><span class="guide-num">2</span><div><strong>Sensor api plug-and-play.</strong> Pasang KY-026 ke GPIO32 (VCC 3V3, GND, AO)—otomatis terdeteksi tanpa ubah firmware. Pembacaan 4095 juga bisa berarti sensor terlepas. Batas: <span class="mono-inline" id="info-page-flame">—</span>.</div></li>
                     <li><span class="guide-num">3</span><div><strong>Buzzer.</strong> Gas berbunyi cepat <em>tititititi</em>, api berbunyi panjang <em>tiiitt tiiitt</em>. Tombol Matikan Buzzer membisukan suara untuk kejadian itu; kejadian baru berbunyi lagi.</div></li>
-                    <li><span class="guide-num">4</span><div><strong>Katup.</strong> Relay menutup otomatis saat bahaya. Setelah aman, katup membuka otomatis kecuali sebelumnya ditutup manual.</div></li>
+                    <li><span class="guide-num">4</span><div><strong>Katup.</strong> Relay menutup otomatis saat bahaya. Pada versi 2.4 operator perlu membuka kembali setelah verifikasi.</div></li>
                   </ol>
                 </article>
 

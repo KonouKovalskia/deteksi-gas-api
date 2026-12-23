@@ -5240,3 +5240,17 @@ svg {
     scroll-behavior: auto !important;
   }
 }
+
+#guard-settings { display:grid; gap:14px; min-width:0; margin-top:18px; font-size:14px; line-height:1.5 }
+#guard-settings p { margin:0; overflow-wrap:anywhere }
+#guard-settings p:empty { display:none }
+#guard-settings details { border-top:1px solid #80968d55; padding-top:12px; min-width:0 }
+#guard-settings summary { cursor:pointer; font-weight:700; padding:5px 0 }
+#guard-settings label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:9px 0 }
+#guard-settings input,#guard-settings select { color:inherit; background:transparent; border:1px solid #849c97; padding:8px; border-radius:9px; max-width:100%; min-width:0; font:inherit }
+#guard-settings input[type=number] { width:96px; flex-shrink:0 }
+#guard-settings option { background:white; color:#14352e }
+#guard-settings small { display:block; opacity:.83; margin:8px 0; font-size:13px }
+#guard-settings .guard-actions {display:flex; flex-wrap:wrap; gap:8px}
+#guard-settings button:disabled {opacity:.5;cursor:not-allowed}
+#guard-settings input[type=file] {width:100%; margin-bottom:10px}

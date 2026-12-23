@@ -16,7 +16,7 @@ const CMD_LABELS = {
   valve_close: 'Tutup katup',
   valve_open: 'Buka katup',
   buzzer_test: 'Tes buzzer',
-  calibrate: 'Kalibrasi sensor gas',
+  configure: 'Pengaturan sensor', ota:'Mulai OTA', calibrate: 'Kalibrasi sensor gas',
   wifi_setup: 'Mode atur Wi-Fi',
 };
 const TABS = ['monitor', 'riwayat', 'perangkat', 'info'];
@@ -1108,6 +1108,7 @@ function statusKind() {
   const t = state?.telemetry;
   if (!t) return 'never';
   if (!state.device?.online) return 'offline';
+  if(t.pendingAlarm)return 'danger';
   if (t.bahaya) return t.buzzerMuted ? 'danger-muted' : 'danger';
   if (t.warmup) return 'warmup';
   return 'safe';
@@ -1209,7 +1210,7 @@ function renderHero() {
       pillText = 'Perangkat tidak mengirim data';
     }
   } else if (kind === 'danger' || kind === 'danger-muted') {
-    title = 'BAHAYA';
+    title = t.bahaya?'BAHAYA':'ALARM TERSIMPAN';
     const phrase = causePhrase(t);
     if (t.buzzerMuted) {
       desc = `${phrase}! Buzzer sudah dimatikan, tetapi status bahaya tetap aktif sampai gas dan api hilang.`;
@@ -1221,7 +1222,7 @@ function renderHero() {
           : null;
       }
     } else {
-      desc = `${phrase}! Buzzer berbunyi dan katup gas menutup otomatis.`;
+      desc=t.bahaya?`${phrase}! Buzzer berbunyi dan katup gas menutup otomatis.`:'Sensor tidak lagi memicu alarm. Periksa lokasi dan akui insiden untuk mematikan buzzer.';
       pillIcon = 'i-bell';
       pillText = role === 'operator' ? 'Buzzer berbunyi · tekan Matikan Buzzer' : 'Buzzer berbunyi · khusus operator';
       if (role === 'operator') {
@@ -1304,6 +1305,10 @@ function renderNotice() {
     if (isOperator() && !state.command?.pending && !actionBusy) {
       actionLabel = 'Matikan Buzzer';
       actionType = 'mute';
+    }
+    if(t.pendingAlarm&&!t.bahaya){
+      title='Insiden '+['','gas','api','gas dan api'][t.pendingAlarm]+' menunggu konfirmasi';
+      detail='Periksa lokasi. Matikan buzzer untuk mengakui alarm. Catatan insiden tetap tersimpan.';
     }
   } else if (kind === 'danger-muted') {
     tone = 'amber';
@@ -1397,7 +1402,7 @@ function renderSummary() {
       setTile('tile-buzzer', '—', 'Tidak diketahui', 'stale');
       setTile('tile-valve', t.valveTutup ? 'TUTUP' : 'BUKA', 'Data terakhir', 'stale');
     } else {
-      if (t.bahaya && !t.buzzerMuted) setTile('tile-buzzer', 'BUNYI', 'Alarm aktif', 'danger');
+      if (t.pendingAlarm||t.bahaya && !t.buzzerMuted) setTile('tile-buzzer', 'BUNYI', 'Alarm aktif', 'danger');
       else if (t.bahaya && t.buzzerMuted) setTile('tile-buzzer', 'DIAM', 'Bahaya tetap aktif', 'warn');
       else if (t.buzzerNyala) setTile('tile-buzzer', 'TES', 'Uji 1,5 dtk', 'info');
       else setTile('tile-buzzer', 'SIAP', 'Tidak berbunyi', 'ok');
@@ -1549,7 +1554,7 @@ function renderSensors() {
       $('#gas-foot').textContent = `Pembacaan ${t.gas} ADC · baseline dihitung setelah pemanasan selesai.`;
       updateGauge('gas', { ratio: 0, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
     } else {
-      setTag($('#gas-badge'), t.adaGas ? 'Terdeteksi' : online ? 'Aman' : 'Data lama', t.adaGas ? 'coral' : online ? 'mint' : '');
+      setTag($('#gas-badge'), t.fault?'Periksa sinyal':t.adaGas ? 'Terdeteksi' : online ? 'Aman' : 'Data lama', t.adaGas ? 'coral' : online ? 'mint' : '');
       $('#gas-value').textContent = `${t.gasDelta >= 0 ? '+' : ''}${t.gasDelta}`;
       $('#gas-unit').textContent = 'ADC di atas baseline';
       updateGauge('gas', { ratio: gasRatio, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
@@ -1578,7 +1583,7 @@ function renderSensors() {
       $('#api-foot').textContent = 'Sensor api otomatis terdeteksi saat KY-026 dipasang di GPIO32—tanpa ubah firmware.';
       updateGauge('api', { ratio: 0, thresholdRatio: apiThreshold, warnFrom: apiThreshold - 0.1 });
     } else {
-      setTag($('#api-badge'), t.adaApi ? 'Api terdeteksi' : online ? 'Aman' : 'Data lama', t.adaApi ? 'coral' : online ? 'mint' : '');
+      setTag($('#api-badge'), t.adaApi ? 'Api terdeteksi' : online ? (t.api===4095?'Cek sensor':'Aman') : 'Data lama', t.adaApi ? 'coral' : online ? (t.api===4095?'amber':'mint') : '');
       $('#api-value').textContent = String(t.api);
       $('#api-unit').textContent = `ADC · bahaya < ${t.flameThreshold}`;
       updateGauge('api', { ratio: apiIntensity, thresholdRatio: apiThreshold, warnFrom: apiThreshold - 0.1 });
@@ -1896,7 +1901,7 @@ function renderValve() {
   if (!isOperator()) blocked = true;
   else if (!online) blocked = true;
   else if (pending || actionBusy) blocked = true;
-  else if (wantOpen && t.bahaya) blocked = true;
+  else if (wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)) blocked = true;
   btn.disabled = blocked;
 
   if (!isOperator()) {
@@ -1905,8 +1910,8 @@ function renderValve() {
     note.textContent = 'Kontrol dinonaktifkan sampai perangkat terhubung kembali.';
   } else if (pending) {
     note.textContent = 'Menunggu konfirmasi perangkat…';
-  } else if (wantOpen && t.bahaya) {
-    note.textContent = 'Katup tidak bisa dibuka saat gas atau api masih terdeteksi. Katup terbuka otomatis setelah kondisi aman.';
+  } else if (wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)) {
+    note.textContent = 'Katup tidak bisa dibuka saat gas atau api masih terdeteksi. Pada firmware 2.4 katup tetap tertutup sampai dibuka operator.';
   } else if (closed && t.valveManual) {
     note.textContent = 'Ditutup manual. Tekan Buka katup untuk mengalirkan gas lagi.';
   } else if (closed) {
@@ -2005,7 +2010,7 @@ function renderShortcuts() {
   $('#shortcut-valve-label').textContent = wantOpen ? 'Buka Katup' : 'Tutup Katup';
   valveBtn.dataset.cmd = wantOpen ? 'valve_open' : 'valve_close';
   valveBtn.dataset.label = wantOpen ? 'Buka katup' : 'Tutup katup';
-  valveBtn.disabled = !(op && online && t && !busy && !(wantOpen && t.bahaya));
+  valveBtn.disabled = !(op && online && t && !busy && !(wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)));
 
   $('#shortcut-test').disabled = !(op && online && t && !busy && !t.bahaya);
   $('#shortcut-wifi').disabled = false;
@@ -2038,7 +2043,13 @@ function renderFAB() {
 }
 
 /* ---------- Render: perangkat ---------- */
+let drawSettings;
+import('./settings.js').then(({mount})=>{
+  drawSettings=mount($('#guard-settings'),api);
+  if(state)drawSettings(state,isOperator());
+});
 function renderDevice() {
+  drawSettings?.(state,isOperator());
   const t = state.telemetry;
   const online = !!state.device?.online;
   const d = state.device;
@@ -2073,7 +2084,7 @@ function renderDevice() {
   $('#info-gas-enabled').textContent = t ? (t.gasEnabled ? 'Aktif' : 'Nonaktif') : '—';
   $('#info-gas-base').textContent = t && t.gasEnabled ? `${t.gasBaseline} ADC` : '—';
   $('#info-gas-margin').textContent = t ? `+${t.gasMargin} ADC` : '—';
-  $('#info-gas-hyst').textContent = t ? '30 ADC' : '—';
+  $('#info-gas-hyst').textContent = t ? (t.cfg?.[2]??30)+' ADC' : '—';
   $('#info-flame-enabled').textContent = t ? (t.flameEnabled ? 'Aktif · plug-and-play' : 'Menunggu sensor') : '—';
   $('#info-flame-threshold').textContent = t ? `${t.flameThreshold} ADC` : '—';
 
@@ -2081,8 +2092,8 @@ function renderDevice() {
   const calBtn = $('#calibrate-btn');
   const busy = actionBusy || !!pending;
   const baseOk = isOperator() && !!t && online && !busy;
-  testBtn.disabled = !(baseOk && !t.bahaya);
-  calBtn.disabled = !(baseOk && t.gasEnabled && !t.warmup && !t.bahaya);
+  testBtn.disabled = !(baseOk && !t.pendingAlarm && !t.bahaya);
+  calBtn.disabled = !(baseOk && t.gasEnabled && !t.warmup && !t.pendingAlarm && !t.bahaya);
 
   let testNote = '';
   if (!isOperator()) testNote = 'Kontrol pengujian khusus operator.';
@@ -2093,6 +2104,11 @@ function renderDevice() {
   else if (t.warmup) testNote = 'Tes buzzer tersedia. Kalibrasi gas menunggu pemanasan selesai.';
   else if (!t.gasEnabled) testNote = 'Tes buzzer tersedia. Sensor gas nonaktif sehingga kalibrasi tidak tersedia.';
   else testNote = 'Tes buzzer berbunyi tititititi 1,5 detik. Kalibrasi ulang mengatur baseline gas saat udara bersih.';
+  if(t?.cfg){
+    calBtn.disabled ||= !t.stable||t.fault||!t.valveManual||t.progress>0;
+    if(!calBtn.disabled)testNote='Kalibrasi memakai rerata 30 detik terakhir. Pastikan udara bersih.';
+    else if(!t.bahaya&&!t.warmup&&isOperator())testNote='Kalibrasi memerlukan sinyal stabil dan katup tertutup manual.';
+  }
   $('#test-note').textContent = testNote;
 
   if (pending) {
@@ -2230,11 +2246,13 @@ function incidentCardHtml(inc) {
   tags.push(`<span class="tag ${active ? 'tag-coral' : 'tag-mint'}">${active ? 'Berlangsung' : 'Selesai'}</span>`);
   if (causes.includes('gas')) tags.push('<span class="tag tag-sky">Gas</span>');
   if (causes.includes('api')) tags.push('<span class="tag tag-coral">Api</span>');
+  if (inc.recovered) tags.push('<span class="tag tag-amber">Diterima setelah pemicu hilang</span>');
   if (inc.mutedDuring) tags.push('<span class="tag tag-amber">Buzzer dimatikan</span>');
   if (inc.closedByReboot) tags.push('<span class="tag tag-amber">Perangkat restart</span>');
   const subParts = [formatDurationMs(incidentDuration(inc))];
   if (inc.peakGasDelta > 0) subParts.push(`puncak gas +${inc.peakGasDelta} ADC`);
   if (causes.includes('api')) subParts.push(`api terendah ${inc.minApi} ADC`);
+  if(inc.recovered)subParts.splice(0,subParts.length,"Waktu penerimaan · durasi dan puncak tidak tersedia");
   return `<button type="button" class="incident-card${active ? ' is-active' : ''}" data-incident-id="${esc(inc.id)}"><span class="date-block"><strong>${esc(formatDayNum(inc.startedAt))}</strong><small>${esc(formatMonthShort(inc.startedAt))}</small></span><span class="incident-info"><span class="incident-title">${esc(incidentTitle(causes))}</span><span class="incident-sub">${esc(subParts.join(' · '))}</span><span class="incident-tags">${tags.join('')}</span></span><time class="incident-time">${esc(formatTimeShort(inc.startedAt))}</time><svg class="incident-chevron"><use href="#i-chevron-right"/></svg></button>`;
 }
 
@@ -2312,7 +2330,7 @@ function updateAges() {
   const summarySub = $('#summary-sub');
   if (summarySub) {
     summarySub.textContent = state.telemetry
-      ? `Data masuk ${ageText(age)} · kirim tiap ±1 dtk`
+      ? `Data masuk ${ageText(age)} · kirim tiap ±${(state.telemetry.cfg?.[13]??1000)/1000} dtk`
       : 'Menunggu data perangkat';
   }
   const infoLast = $('#info-last');
@@ -2328,6 +2346,7 @@ function updateAges() {
 /* ---------- Aksi perintah ---------- */
 async function sendCommand(cmd, label) {
   if (actionBusy || !state) return;
+  if(cmd==='calibrate'&&!confirm('Pastikan udara bersih, tanpa paparan gas atau asap. Simpan baseline baru?'))return;
   if (state.command?.pending) {
     toast('Masih ada perintah yang menunggu konfirmasi perangkat.', 'info');
     return;
@@ -2370,7 +2389,7 @@ function canWifiSetup() {
   const t = state?.telemetry;
   const pending = state.command?.pending;
   return Boolean(
-    isOperator() && state && !state.demo && state.device?.online && t && !t.bahaya && !pending && !actionBusy,
+    isOperator() && state && !state.demo && state.device?.online && t && !t.pendingAlarm && !t.bahaya && !pending && !actionBusy,
   );
 }
 
@@ -2441,12 +2460,12 @@ function quickActions() {
     tone: 'tone-amber',
     sub: !online
       ? 'Perangkat terputus'
-      : wantOpen && t.bahaya
+      : wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)
         ? 'Tidak bisa dibuka saat bahaya aktif'
         : wantOpen
           ? 'Buka aliran gas manual'
           : 'Tutup aliran gas manual',
-    disabled: !(op && online && t && !busy && !(wantOpen && t.bahaya)),
+    disabled: !(op && online && t && !busy && !(wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable))),
   });
 
   out.push({
@@ -2472,7 +2491,7 @@ function quickActions() {
         : t?.bahaya
           ? 'Tidak tersedia saat bahaya'
           : 'Atur ulang baseline saat udara bersih',
-    disabled: !(op && online && t && t.gasEnabled && !t.warmup && !t.bahaya && !busy),
+    disabled: !(op && online && t && t.gasEnabled && !t.warmup && !t.pendingAlarm && !t.bahaya && !busy),
   });
 
   out.push({
