@@ -49,7 +49,9 @@ const bool BUZZER_ACTIVE_LOW = false;
 const bool RELAY_ACTIVE_LOW  = true;
 
 // ---------- 5. AMBANG BATAS & WAKTU ----------
-const int GAS_MARGIN          = 150;
+// Ambang gas dilonggarkan ke 400 ADC di atas baseline agar tidak mudah
+// terpicu fluktuasi/noise sensor saat tidak ada gas.
+const int GAS_MARGIN          = 400;
 const int GAS_HYSTERESIS      = 30;
 const int FLAME_THRESHOLD     = 1500;
 const int FLAME_HYSTERESIS    = 150;

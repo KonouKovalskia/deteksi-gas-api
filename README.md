@@ -112,7 +112,7 @@ Core: **esp32 by Espressif Systems 4.0.0** — tidak perlu library tambahan.
 
 - **Buzzer:** gas = pola cepat *tititititi* (2200 Hz, nyala 80 ms / jeda 80 ms); api = pola panjang *tiiitt tiiitt* (3200 Hz, nyala 650 ms / jeda 350 ms); tes buzzer = pola gas 1,5 detik. Suara browser mengikuti pola yang sama.
 - **Pemanasan:** sensor gas 60 detik di udara bersih. Baseline disimpan di NVS; kalibrasi ulang lewat dashboard atau tombol serial `b` di udara bersih.
-- **Ambang gas:** alarm jika `ADC - baseline > GAS_MARGIN` (default 150) dengan histeresis 30 ADC; alarm berhenti setelah pembacaan turun dan stabil 3 detik.
+- **Ambang gas:** alarm jika `ADC - baseline > GAS_MARGIN` (default 400) dengan histeresis 30 ADC; alarm berhenti setelah pembacaan turun dan stabil 3 detik.
 - **Ambang api (plug-and-play):** alarm jika `ADC < FLAME_THRESHOLD` (default 1500), berhenti setelah 1 detik stabil. `PAKAI_SENSOR_API` default `true`; fungsi `bacaApi()` memakai pull-up internal untuk mendeteksi sensor yang dicopot—pin melayang dibaca aman `4095` sehingga tidak alarm palsu. KY-026 bisa dipasang/dicopot kapan saja tanpa upload ulang.
 - **Kirim data:** tiap ±1 detik dan langsung saat ada perubahan penting (bahaya, mute, katup, ack perintah). Perintah dari dashboard dikonfirmasi ulang (ack) sehingga status tombol akurat. Telemetri menyertakan `relayNyala` (status relay fisik) agar dashboard bisa menampilkan Relay ON/OFF.
 - **Relay fail-safe:** dengan `RELAY_ACTIVE_LOW = true`, relay menyala (`LOW`) = katup terbuka; saat katup ditutup relay otomatis OFF (LED relay mati/tidak ada suara). Itu **normal dan disengaja**—solenoid valve NC (normally closed) justru tertutup saat tidak diberi daya. Jika modul relay aktif-tinggi, ubah `RELAY_ACTIVE_LOW = false`.
@@ -128,7 +128,7 @@ Core: **esp32 by Espressif Systems 4.0.0** — tidak perlu library tambahan.
 | `ID_ALAT` | `esp32-01` | Samakan dengan `DEVICE_ID` server bila diubah. |
 | `PAKAI_SENSOR_GAS` | `true` | `false` bila sensor gas tidak dipakai. |
 | `PAKAI_SENSOR_API` | `true` | Plug-and-play; biarkan `true`. Sensor KY-026 yang dicopot terbaca aman `4095` berkat pengecekan pull-up di `bacaApi()`. |
-| `GAS_MARGIN` / `FLAME_THRESHOLD` | `150` / `1500` | Ambang gas (ADC di atas baseline) dan api (ADC di bawah nilai). |
+| `GAS_MARGIN` / `FLAME_THRESHOLD` | `400` / `1500` | Ambang gas (ADC di atas baseline; dilonggarkan agar tahan noise) dan api (ADC di bawah nilai). |
 | `RELAY_ACTIVE_LOW` | `true` | `false` bila modul relay aktif-tinggi. |
 | `BUZZER_PASSIVE` | `true` | `false` untuk buzzer aktif. |
 

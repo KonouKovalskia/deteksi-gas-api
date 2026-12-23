@@ -26,7 +26,7 @@ Contoh body telemetri (v2.3):
 ```json
 {
   "fw": "2.3.0", "id": "esp32-01",
-  "gas": 912, "gasBaseline": 900, "gasDelta": 12, "gasMargin": 150, "gasEnabled": true,
+  "gas": 912, "gasBaseline": 900, "gasDelta": 12, "gasMargin": 400, "gasEnabled": true,
   "api": 4095, "flameThreshold": 1500, "flameEnabled": true,
   "warmup": false, "warmupLeft": 0,
   "adaGas": false, "adaApi": false, "bahaya": false,

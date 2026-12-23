@@ -1524,7 +1524,7 @@ function renderSensors() {
   gasCard.classList.toggle('is-warmup', !!t && t.gasEnabled && t.warmup && !t.adaGas);
   gasCard.classList.toggle('is-warn', !!t && t.gasEnabled && online && t.warmup && !t.adaGas);
   gasCard.classList.toggle('is-stale', !!t && !online);
-  const gasMax = Math.max(1, (t?.gasMargin || 150) * 2);
+  const gasMax = Math.max(1, (t?.gasMargin || 400) * 2);
   if (!t) {
     setTag($('#gas-badge'), '—');
     $('#gas-value').textContent = '—';
