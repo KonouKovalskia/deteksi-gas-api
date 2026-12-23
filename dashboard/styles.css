@@ -5352,3 +5352,129 @@ svg {
     justify-content: center;
   }
 }
+
+/* ============ MONITOR: KARTU WI-FI AKTIF ============ */
+.monitor-wifi {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 16px 18px;
+}
+.monitor-wifi-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.monitor-wifi-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--sky-soft);
+  color: var(--sky);
+  transition: background 0.25s, color 0.25s;
+}
+.monitor-wifi-ico svg {
+  width: 20px;
+  height: 20px;
+}
+.monitor-wifi[data-state='online'] .monitor-wifi-ico {
+  background: var(--mint-soft);
+  color: var(--mint);
+}
+.monitor-wifi[data-state='offline'] .monitor-wifi-ico {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.monitor-wifi-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.monitor-wifi-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.monitor-wifi-ssid-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.monitor-wifi-ssid-row strong {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: min(56vw, 320px);
+}
+.wifi-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  flex: none;
+}
+.wifi-bars i {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transition: background 0.2s;
+}
+.wifi-bars i:nth-child(1) { height: 4px; }
+.wifi-bars i:nth-child(2) { height: 7px; }
+.wifi-bars i:nth-child(3) { height: 10px; }
+.wifi-bars i:nth-child(4) { height: 13px; }
+.wifi-bars[data-level='1'] i:nth-child(-n + 1) { background: var(--amber); }
+.wifi-bars[data-level='2'] i:nth-child(-n + 2) { background: var(--amber); }
+.wifi-bars[data-level='3'] i:nth-child(-n + 3) { background: var(--accent); }
+.wifi-bars[data-level='4'] i:nth-child(-n + 4) { background: var(--accent); }
+.monitor-wifi-info small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.monitor-wifi .tag {
+  flex: none;
+}
+.monitor-wifi-btn {
+  flex: none;
+  gap: 7px;
+}
+.monitor-wifi-btn svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 560px) {
+  .monitor-wifi {
+    padding: 14px 15px;
+    border-radius: 24px;
+  }
+  .monitor-wifi-main {
+    flex-basis: 100%;
+  }
+  .monitor-wifi-ssid-row strong {
+    max-width: 62vw;
+    font-size: 17px;
+  }
+  .monitor-wifi-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

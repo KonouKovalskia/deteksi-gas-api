@@ -1448,6 +1448,102 @@ function renderSummary() {
   }
 }
 
+/* ---------- Render: Wi-Fi aktif di Monitor ---------- */
+function wifiSignalInfo(rssi) {
+  if (rssi == null || !Number.isFinite(rssi)) return { level: 0, label: 'Sinyal tidak diketahui' };
+  if (rssi >= -60) return { level: 4, label: 'Kuat' };
+  if (rssi >= -70) return { level: 3, label: 'Bagus' };
+  if (rssi >= -80) return { level: 2, label: 'Sedang' };
+  return { level: 1, label: 'Lemah' };
+}
+
+function renderMonitorWifi() {
+  const card = $('#monitor-wifi');
+  if (!card) return;
+  const t = state?.telemetry;
+  const online = !!state?.device?.online;
+  const setupActive = wifiSetupActive();
+  let cardState = 'idle';
+  let ssid = 'Belum terhubung';
+  let meta = 'Menunggu data perangkat';
+  let tagText = 'Menunggu';
+  let tagTone = '';
+  let bars = 0;
+  let btnLabel = 'Panduan Wi-Fi';
+
+  if (state?.demo) {
+    cardState = 'online';
+    ssid = t?.ssid || 'Simulasi lokal';
+    meta = 'Mode demo · bukan perangkat fisik';
+    tagText = 'Demo';
+    tagTone = 'sky';
+    bars = 4;
+  } else if (setupActive) {
+    cardState = 'setup';
+    ssid = 'LPG-Guard-Setup';
+    meta = 'Mode atur Wi-Fi aktif · sambungkan HP ke hotspot setup';
+    tagText = 'Mode setup';
+    tagTone = 'sky';
+    btnLabel = 'Lihat panduan';
+  } else if (t && online) {
+    cardState = 'online';
+    ssid = t.ssid || 'Tidak diketahui';
+    const sig = wifiSignalInfo(t.rssi);
+    bars = sig.level;
+    const parts = [];
+    if (t.ip) parts.push(`IP ${t.ip}`);
+    if (t.rssi != null) parts.push(`${t.rssi} dBm · ${sig.label}`);
+    meta = parts.join(' · ') || 'Terhubung ke Wi-Fi';
+    tagText = 'Terhubung';
+    tagTone = 'mint';
+    if (t.bahaya || t.pendingAlarm) meta += ' · tidak bisa diganti saat alarm';
+    else if (isOperator()) btnLabel = 'Ganti Wi-Fi';
+  } else if (t) {
+    cardState = 'offline';
+    ssid = t.ssid ? `Terakhir: ${t.ssid}` : 'Tidak terhubung';
+    meta = 'Perangkat tidak mengirim data · periksa daya/hotspot';
+    tagText = 'Terputus';
+    tagTone = 'amber';
+  }
+
+  card.dataset.state = cardState;
+  $('#monitor-wifi-ssid').textContent = ssid;
+  $('#monitor-wifi-meta').textContent = meta;
+  $('#monitor-wifi-bars').dataset.level = String(bars);
+  setTag($('#monitor-wifi-tag'), tagText, tagTone);
+  const btn = $('#monitor-wifi-btn');
+  if (btn) {
+    btn.disabled = false;
+    const label = $('#monitor-wifi-btn-label');
+    if (label) label.textContent = btnLabel;
+    btn.setAttribute('aria-label', `${btnLabel} — Wi-Fi saat ini ${ssid}`);
+    btn.title = btnLabel;
+  }
+}
+
+function handleMonitorWifiClick() {
+  if (!state) return;
+  if (!isOperator()) {
+    goWifiGuide();
+    return;
+  }
+  if (!state.device?.online) {
+    goWifiGuide();
+    return;
+  }
+  if (actionBusy || state.command?.pending) {
+    toast('Menunggu perintah sebelumnya selesai.', 'info');
+    return;
+  }
+  const t = state.telemetry;
+  if (t?.bahaya || t?.pendingAlarm) {
+    toast('Ganti Wi-Fi tidak bisa saat alarm aktif atau belum diakui. Akui alarm dulu.', 'info', 5200);
+    return;
+  }
+  if (canWifiSetup()) openSheet('wifi');
+  else goWifiGuide();
+}
+
 /* ---------- Render: sensors (speedometer gauge) ---------- */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const GAUGE = {
@@ -2354,6 +2450,7 @@ function renderAll() {
   renderNotice();
   renderOnboard();
   renderSummary();
+  renderMonitorWifi();
   renderSensors();
   renderValve();
   renderDemo();
@@ -2575,7 +2672,9 @@ function renderSheet() {
     html += `<div class="sheet-palette"><span class="control-label">Palet warna</span><div class="palette-dots">${dots}</div></div>`;
     html += `<p class="sheet-note">${esc(note)}</p>`;
   } else if (sheetKind === 'wifi') {
-    html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Ganti Wi-Fi ESP32?</h2><p class="sheet-sub">ESP32 akan offline sementara lalu membuka hotspot pengaturan.</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
+    const t = state?.telemetry;
+    const current = t?.ssid ? `${esc(t.ssid)}${t.rssi != null ? ` · ${t.rssi} dBm` : ''}` : 'belum terhubung';
+    html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Ganti Wi-Fi ESP32?</h2><p class="sheet-sub">Saat ini: <strong>${current}</strong>. ESP32 akan offline sementara lalu membuka hotspot pengaturan.</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
     html += `<ol class="sheet-steps">
       <li><span class="step-num">1</span><div>Setelah dikonfirmasi, ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span> (sandi hotspot tampil di Serial Monitor dengan kirim <span class="code-inline">?</span>) selama 5 menit.</div></li>
       <li><span class="step-num">2</span><div>Sambungkan HP ke hotspot itu dengan sandi tersebut—halaman setup biasanya terbuka otomatis di <span class="code-inline">http://lpg.guard</span> (cadangan <span class="code-inline">192.168.4.1</span>). Jika HP memakai data seluler, matikan sementara agar halaman terbuka.</div></li>
@@ -2982,6 +3081,7 @@ $('#calibrate-btn').addEventListener('click', () => sendCommand('calibrate', 'Ka
 $('#wifi-setup-btn').addEventListener('click', () => {
   if (canWifiSetup()) openSheet('wifi');
 });
+$('#monitor-wifi-btn').addEventListener('click', handleMonitorWifiClick);
 
 $('#demo-gas').addEventListener('click', () => setDemo({ gas: !(state?.demoScenario?.gas) }));
 $('#demo-api').addEventListener('click', () => setDemo({ api: !(state?.demoScenario?.api) }));

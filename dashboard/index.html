@@ -250,6 +250,22 @@
                   </div>
                 </article>
 
+                <article class="card monitor-wifi" id="monitor-wifi" data-state="idle">
+                  <div class="monitor-wifi-main">
+                    <span class="monitor-wifi-ico" aria-hidden="true"><svg><use href="#i-wifi"/></svg></span>
+                    <div class="monitor-wifi-info">
+                      <span class="monitor-wifi-label">Wi-Fi perangkat</span>
+                      <div class="monitor-wifi-ssid-row">
+                        <strong id="monitor-wifi-ssid">Belum terhubung</strong>
+                        <span class="wifi-bars" id="monitor-wifi-bars" data-level="0" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                      </div>
+                      <small id="monitor-wifi-meta">Menunggu data perangkat</small>
+                    </div>
+                  </div>
+                  <span class="tag" id="monitor-wifi-tag">Menunggu</span>
+                  <button type="button" class="btn btn-ghost btn-sm monitor-wifi-btn" id="monitor-wifi-btn"><svg><use href="#i-wifi"/></svg><span id="monitor-wifi-btn-label">Panduan Wi-Fi</span></button>
+                </article>
+
                 <div class="sensor-grid">
                   <article class="card sensor-card gauge-card" id="gas-card">
                     <div class="card-head">
