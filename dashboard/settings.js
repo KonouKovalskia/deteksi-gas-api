@@ -41,7 +41,7 @@ export function mount(root,api){
   if(block||check(cfg,baseline)||!confirm(summary.textContent+'\nSimpan ke ESP32? Pastikan pengujian tanpa LPG.'))return;
   await submit(async()=>api('/api/command',{method:'POST',body:{cmd:'configure',cfg,previous,baseline}}));
  },row);
- apply.className='btn btn-primary btn-sm';
+ apply.className='btn btn-accent btn-sm';
  const ota=group('Pembaruan firmware');
  const version=el('p','',ota);
  el('small','Pilih paket .lpg yang sudah ditandatangani. Gunakan daya stabil dan pengujian tanpa LPG. Perangkat akan restart dengan katup terkunci tertutup.',ota);

@@ -31,7 +31,10 @@ struct SensorWindow{
   for(int i=0;i<count;i++){lo=min(lo,data[i]);hi=max(hi,data[i]);sum+=data[i];}
   span=hi-lo;mean=sum/count;
  }
- bool stable(int raw)const{return count==60&&!fault&&mean>=30&&span<=40&&abs(raw-mean)<=25;}
+ // Ambang kestabilan disesuaikan dengan noise MQ-2 pada perangkat aktual
+ // (pengamatan udara bersih: span ~100 ADC, deviasi ~50 ADC) tetapi tetap
+ // mensyaratkan jendela 30 detik lengkap, bebas fault, dan nilai dekat rerata.
+ bool stable(int raw)const{return count==60&&!fault&&mean>=30&&span<=140&&abs(raw-mean)<=70;}
 } samples;
 std::atomic<int> progress{0};
 std::atomic<bool> abortUpdate{false};

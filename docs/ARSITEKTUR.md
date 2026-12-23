@@ -117,6 +117,17 @@ Saat kembali aman, insiden ditutup otomatis. Jika perangkat restart di tengah ba
 - Pemicu mode setup: belum ada Wi-Fi, gagal connect kedua profil saat boot (±28 detik), Wi-Fi putus > 60 detik, 3× HTTP 401 (kunci salah), perintah `wifi_setup` (ditunda agar ack terkirim), atau serial `w`.
 - Jika sedang bahaya, permintaan masuk mode setup ditunda sampai aman.
 
+## Pembaruan v2.4 (pengaturan, alarm terkunci, insiden offline, OTA)
+
+- **Telemetri protokol 1** menambahkan `pendingAlarm` (bitmask alarm belum diakui), `cfg` (15 nilai pengaturan), `stable`, `fault`, `filtered`, `build`, `otaReady`, `progress`, dan opsional `rec` (satu record antrean insiden offline: `id,start,end,peakDelta,minApi,causes,flags`). Server memvalidasi `cfg` dengan `dashboard/guard.js` dan menyimpan `rec` sebagai insiden ber-`source: offline` yang dideduplikasi lewat `deviceId:offlineId`; `rec` tidak disimpan di `telemetry.latest`.
+- **Perintah baru**: `configure` (payload 31 int: baseline + cfg lama + cfg baru) dan `ota` (payload build) — dikirim lewat balasan `/api/alat` sebagai `payload: [...]`; firmware mengonfirmasi dengan `cmdId/cmdOk`. `calibrate` mendukung `{manual: nilai}`.
+- **Endpoint baru**: `GET /api/incidents?limit=...` (semua insiden hingga 500), `POST /api/firmware` (operator mengunggah paket `.lpg` max 3 MB, diverifikasi ECDSA P-256 + SHA-256 + build lebih tinggi, disimpan di RAM 5 menit), `GET /api/image?build=...` (hanya dengan `X-Kunci-Alat`, mengunduh paket untuk ESP32). Kunci publik memakai env `OTA_PUBLIC_KEY` atau fallback `backend/src/ota-public.js` (kunci publik pemilik; private key di luar repo).
+- **Insiden** kini menyimpan `deviceId`, `gasDetected`, `apiDetected`, `kind`, `active`, `source` (`sensor`/`offline`), `buzzerLatched`, `acknowledgedAt`, `acknowledgedBy`, `recovered`, `estimatedTime`, `offlineId`; batas penyimpanan 500 insiden. Snapshot SSE tetap mengirim 40 terbaru agar ringan; dashboard memuat riwayat lengkap lewat `/api/incidents`.
+- **Persistensi**: file `backend/state/live.json` + opsional Postgres/Neon (`DATABASE_URL`/`DATABASE_URL_UNPOOLED`) ke tabel `lpg_guard_state` untuk insiden, kejadian, dan antrean pengakuan. `/healthz` melaporkan `persistence: postgres|file|memory`.
+- **NVS firmware**: `wifi/jaringan`, `wifi/jaringan2`, `lpg/kunci`, `lpg/server`, `lpg/baseline`, `lpg/cfg1` (Settings 15 int), `lpg/alarm` (bitmask pending), `lpg/apPass` (sandi hotspot setup acak), `lpg/incSeq` + `lpg/incq` (antrean insiden offline hingga 8 record).
+- **Setup Wi-Fi v2.4**: hotspot `LPG-Guard-Setup` memakai WPA2 dengan sandi acak (tampil via Serial `?`); captive portal tetap redirect probe ke `http://lpg.guard/`. Mode setup ditolak saat bahaya/alarm belum diakui/pembaruan berlangsung.
+- **OTA**: build 2400+, partisi default dua slot (`ota_0`/`ota_1`), boot trial `ESP_OTA_IMG_PENDING_VERIFY` ditandai valid setelah ≥95 detik bila `verifiedLink` HTTPS, Wi-Fi tersambung, tidak bahaya, tidak fault, katup tertutup; rollback dipicu setelah 150 detik bila gagal (bootloader core 3.3.7 mendukung rollback).
+
 ## Struktur data tersimpan (`backend/state/live.json`)
 
 ```json
@@ -136,7 +147,7 @@ Saat kembali aman, insiden ditutup otomatis. Jika perangkat restart di tengah ba
 
 ## Tes otomatis
 
-`npm test` menjalankan `backend/test/server.test.js` dengan `node:test` dan jam palsu deterministik (18 tes): autentikasi/role, keamanan rahasia, validasi frame, sensor api nonaktif (kompatibilitas mundur), alur bahaya → mute → pulih otomatis, kontrol katup, validasi perintah, offline/timeout, Origin, SSE, persistensi restart, insiden (termasuk reboot), `wifi_setup`, mode demo, kunci & langganan notifikasi push, dan rentang grafik panjang 1j/6j/24j.
+`npm test` menjalankan `backend/test/server.test.js` dengan `node:test` dan jam palsu deterministik (26 tes): autentikasi/role, keamanan rahasia, validasi frame, kompatibilitas firmware lama, alur bahaya → mute → pulih, kontrol katup, validasi perintah, offline/timeout, Origin, SSE, persistensi file & cloud, insiden (termasuk reboot & pengakuan), `wifi_setup`, mode demo, notifikasi push, rentang grafik panjang, pengaturan/OTA, antrean insiden offline + deduplikasi, serta endpoint riwayat insiden. Ditambah simulasi keputusan sensor (`backend/test/sensor.py`) dan alarm (`backend/test/alarm.cpp`).
 
 ## Notifikasi push (Web Push)
 

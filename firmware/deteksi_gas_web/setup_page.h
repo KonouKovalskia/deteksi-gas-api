@@ -49,7 +49,7 @@ code{font-family:ui-monospace,'SFMono-Regular',Menlo,monospace;font-size:10.5px;
 <div class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8deab4"/><stop offset=".5" stop-color="#7edcff"/><stop offset="1" stop-color="#0065ff"/></linearGradient><linearGradient id="lc" x1="24" y1="28" x2="40" y2="50" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f2fff8"/><stop offset="1" stop-color="#8deab4"/></linearGradient></defs><path d="M32 3.8 51.6 9.7c1.6.5 2.9 2 2.9 3.8v17.7c0 13.3-8.4 23.7-21.2 28.7a3.6 3.6 0 0 1-2.6 0C17.9 54.9 9.5 44.5 9.5 31.2V13.5c0-1.8 1.3-3.3 2.9-3.8L32 3.8Z" fill="url(#lg)"/><path d="M33.2 13.6c.9 5.6 4.9 8.7 8.4 12.6 3 3.4 4.9 6.9 4.9 11.6a14.5 14.5 0 0 1-29 0c0-4.1 1.7-7.3 4.3-9.9.4 2.7 1.5 4.5 3.2 5.7-.5-6.8.9-13.8 8.2-20Z" fill="#0b1418"/><path d="M32.6 29.6c.9 3.4 3.1 5.3 5 7.5 1.7 1.9 2.7 3.8 2.7 6.2a8 8 0 0 1-16 0c0-2.5 1-4.5 2.6-6.2.5 1.7 1.4 2.8 2.5 3.3-.2-4 .6-7.6 3.2-10.8Z" fill="url(#lc)"/></svg><b>LPG<i>GUARD</i></b></div>
 <p class="kicker">Mode pengaturan perangkat &middot; lpg.guard</p>
 <h1>Atur Wi-Fi</h1>
-<p class="lead">Halaman ini terbuka otomatis setelah tersambung ke hotspot <b>LPG-Guard-Setup</b>. Pilih Wi-Fi rumah atau hotspot HP 2,4 GHz, masukkan sandi dan kunci alat—ESP32 menyambung sendiri.</p>
+<p class="lead">Halaman ini terbuka otomatis setelah tersambung ke hotspot <b>LPG-Guard-Setup</b> (sandi hotspot tampil di Serial Monitor dengan kirim <b>?</b>). Pilih Wi-Fi rumah atau hotspot HP 2,4 GHz, masukkan sandi dan kunci alat—ESP32 menyambung sendiri.</p>
 </header>
 <div class="card">
 <div class="card-head"><h2 class="card-title">Jaringan Wi-Fi</h2><span class="badge">2,4 GHz</span></div>
@@ -58,7 +58,7 @@ code{font-family:ui-monospace,'SFMono-Regular',Menlo,monospace;font-size:10.5px;
 <label for="ssid">Nama Wi-Fi (2,4 GHz)</label>
 <div class="pill"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg><input id="ssid" name="ssid" form="form" value="{{SSID}}" placeholder="Nama Wi-Fi" maxlength="32" required autocomplete="off"></div>
 <label for="pass">Sandi Wi-Fi</label>
-<div class="pill"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><input id="pass" name="pass" type="password" form="form" placeholder="Kosongkan jika Wi-Fi tanpa sandi" maxlength="64" autocomplete="off"></div>
+<div class="pill"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><input id="pass" name="pass" type="password" form="form" placeholder="Kosongkan jika Wi-Fi tanpa sandi" maxlength="63" autocomplete="off"></div>
 </div>
 <div class="card">
 <div class="card-head"><h2 class="card-title">Koneksi server</h2><span class="badge">Render / Lokal</span></div>
@@ -67,10 +67,10 @@ code{font-family:ui-monospace,'SFMono-Regular',Menlo,monospace;font-size:10.5px;
 <label for="kunci">Kunci alat (KUNCI_ALAT)</label>
 <div class="pill"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M17 6l3 3M14 9l2 2"/></svg><input id="kunci" name="kunci" form="form" placeholder="Tempel KUNCI_ALAT dari Render" maxlength="90" autocomplete="off"></div>
 <p class="hint">{{KEYNOTE}}</p>
-<div class="note"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><div><b>Mau ke jaringan laptop?</b><span>Nyalakan Mobile Hotspot laptop di band 2,4 GHz, lalu pilih namanya di daftar. Untuk server lokal isi <code>http://IP-LAPTOP:8787</code>; untuk Render biarkan <code>https://lpg-guard.onrender.com</code>.</span></div></div>
+<div class="note"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><div><b>Pindah jaringan?</b><span>Gunakan Wi-Fi/hotspot HP/Router di band 2,4 GHz, lalu pilih namanya di daftar. Biarkan alamat server resmi <code>https://lpg-guard.onrender.com</code> (atau alamat yang sudah terpasang di perangkat).</span></div></div>
 <form id="form" method="POST" action="/save"><button class="btn" type="submit"><svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg>Simpan &amp; sambungkan</button></form>
 </div>
-<p class="footer">Jika halaman tidak terbuka otomatis, buka <b>http://lpg.guard</b> atau <b>http://192.168.4.1</b>.<br>Wi-Fi lama otomatis disimpan sebagai cadangan. Setelah tersimpan, ESP32 restart dan kembali online.</p>
+<p class="footer">Jika halaman tidak terbuka otomatis, buka <b>http://lpg.guard</b> atau <b>http://192.168.4.1</b>.<br>Sandi hotspot: kirim <b>?</b> di Serial Monitor 115200. Wi-Fi lama otomatis disimpan sebagai cadangan. Setelah tersimpan, ESP32 restart dan kembali online.</p>
 </div>
 <script>
 const nets=document.getElementById('nets');

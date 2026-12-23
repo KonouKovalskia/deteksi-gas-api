@@ -82,7 +82,7 @@
           </li>
           <li>
             <span class="feature-ico"><svg><use href="#i-wifi"/></svg></span>
-            <span><strong>Atur Wi-Fi tanpa laptop</strong><small>Hotspot LPG-Guard-Setup langsung dari HP.</small></span>
+            <span><strong>Atur Wi-Fi dari HP</strong><small>Hotspot LPG-Guard-Setup + sandi dari Serial Monitor.</small></span>
           </li>
         </ul>
         <div class="login-preview" aria-hidden="true">
@@ -204,11 +204,11 @@
               <div class="step-grid">
                 <div class="step-item">
                   <span class="step-num">1</span>
-                  <div><strong>Nyalakan ESP32</strong><small>Colok adaptor daya. ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span>.</small></div>
+                  <div><strong>Nyalakan ESP32</strong><small>Colok adaptor daya. Jika Wi-Fi belum diatur, ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span> dengan sandi acak.</small></div>
                 </div>
                 <div class="step-item">
                   <span class="step-num">2</span>
-                  <div><strong>Sambungkan HP</strong><small>Pilih Wi-Fi <span class="code-inline">LPG-Guard-Setup</span>, lalu buka <span class="code-inline">lpg.guard</span> (otomatis muncul).</small></div>
+                  <div><strong>Sambungkan HP</strong><small>Di Serial Monitor 115200 kirim <span class="code-inline">?</span> untuk melihat sandi hotspot, sambungkan ke <span class="code-inline">LPG-Guard-Setup</span>, lalu buka <span class="code-inline">lpg.guard</span>.</small></div>
                 </div>
                 <div class="step-item">
                   <span class="step-num">3</span>
@@ -542,7 +542,7 @@
               <div class="step-grid">
                 <div class="step-item">
                   <span class="step-num">1</span>
-                  <div><strong>Sambungkan HP ke hotspot</strong><small>Nama Wi-Fi: <span class="code-inline">LPG-Guard-Setup</span> (v2.4 memakai sandi setup dari USB).</small></div>
+                  <div><strong>Sambungkan HP ke hotspot</strong><small>Nama Wi-Fi: <span class="code-inline">LPG-Guard-Setup</span>. Sandi hotspot tampil di Serial Monitor 115200 dengan mengirim <span class="code-inline">?</span>.</small></div>
                 </div>
                 <div class="step-item">
                   <span class="step-num">2</span>
@@ -553,7 +553,7 @@
                   <div><strong>Pilih Wi-Fi &amp; simpan</strong><small>Masukkan sandi Wi-Fi dan <span class="code-inline">KUNCI_ALAT</span> dari Render. ESP32 restart otomatis lalu online.</small></div>
                 </div>
               </div>
-              <p class="wifi-tip"><strong>Mau pindah ke jaringan laptop?</strong> Nyalakan <strong>Mobile Hotspot laptop di band 2,4 GHz</strong>, lalu pilih nama hotspot itu di halaman setup. Untuk server lokal isi alamat <span class="code-inline">http://IP-LAPTOP:8787</span>; untuk Render biarkan <span class="code-inline">https://lpg-guard.onrender.com</span>.</p>
+              <p class="wifi-tip"><strong>Pindah jaringan?</strong> Gunakan hotspot HP/router <strong>2,4 GHz</strong>, pilih namanya di halaman setup, lalu biarkan alamat server resmi <span class="code-inline">https://lpg-guard.onrender.com</span> (atau alamat yang sudah terpasang di perangkat). Sandi hotspot setup dapat dilihat lewat Serial Monitor 115200 dengan mengirim <span class="code-inline">?</span>.</p>
               <div class="wifi-actions">
                 <button type="button" class="btn btn-accent" id="wifi-setup-btn" disabled><svg><use href="#i-wifi"/></svg><span>Ganti Wi-Fi ESP32</span></button>
                 <p class="control-note" id="wifi-note">Hotspot hanya aktif saat mode pengaturan.</p>

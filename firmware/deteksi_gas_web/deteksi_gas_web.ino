@@ -5,6 +5,7 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include "driver/gpio.h"
+#include <time.h>
 
 // ============================================================
 //  LPG GUARD — Firmware ESP32 (v2.4)
@@ -53,6 +54,27 @@ const bool RELAY_ACTIVE_LOW  = true;
 #include "alarm.h"
 Alarm audible;
 uint8_t persistedMask=0;
+
+// Antrean insiden offline kecil di NVS (maks 8, ~160 byte) agar kejadian yang
+// terjadi saat server/internet putus tersinkron setelah koneksi pulih.
+const int OFFLINE_Q_MAX = 8;
+struct OfflineIncident {
+  uint32_t id;
+  uint32_t start;
+  uint32_t end;
+  uint16_t peakDelta;
+  uint16_t minApi;
+  uint8_t causes;
+  uint8_t flags;
+};
+portMUX_TYPE qKunci = portMUX_INITIALIZER_UNLOCKED;
+OfflineIncident offlineQ[OFFLINE_Q_MAX] = {};
+int offlineQCount = 0;
+uint32_t offlineSeq = 0;
+bool localIncActive = false;
+bool localIncWasOffline = false;
+OfflineIncident localInc = {};
+std::atomic<uint32_t> lastServerOkMs{0};
 
 #define GUARD_EXPAND(x) #x
 #define GUARD_STRING(x) GUARD_EXPAND(x)
@@ -263,6 +285,110 @@ int bacaApi() {
   return raw;
 }
 
+uint32_t sekarangEpoch() {
+  time_t t = time(nullptr);
+  return t >= 1700000000 ? (uint32_t)t : 0;
+}
+
+bool linkKeServer() {
+  uint32_t last = lastServerOkMs.load();
+  return last != 0 && (uint32_t)(millis() - last) < 5000;
+}
+
+void simpanAntreanInsiden() {
+  Preferences pref;
+  if (!pref.begin("lpg", false)) return;
+  pref.putUInt("incSeq", offlineSeq);
+  if (offlineQCount > 0) {
+    pref.putBytes("incq", offlineQ, (size_t)offlineQCount * sizeof(OfflineIncident));
+  } else {
+    pref.remove("incq");
+  }
+  pref.end();
+}
+
+void muatAntreanInsiden() {
+  Preferences pref;
+  if (pref.begin("lpg", true)) {
+    offlineSeq = pref.getUInt("incSeq", 0);
+    size_t len = pref.getBytesLength("incq");
+    if (len >= sizeof(OfflineIncident) && len % sizeof(OfflineIncident) == 0) {
+      int n = len / sizeof(OfflineIncident);
+      if (n > OFFLINE_Q_MAX) n = OFFLINE_Q_MAX;
+      size_t want = (size_t)n * sizeof(OfflineIncident);
+      OfflineIncident tmp[OFFLINE_Q_MAX] = {};
+      if (want <= sizeof(tmp) && pref.getBytes("incq", tmp, want) == want) {
+        memcpy(offlineQ, tmp, want);
+        offlineQCount = n;
+      }
+    }
+    pref.end();
+  }
+  if (offlineSeq == 0) offlineSeq = esp_random() & 0x7fffffffUL;
+  if (offlineSeq == 0) offlineSeq = 1;
+}
+
+void antrekanInsidenOffline(const OfflineIncident& rec) {
+  portENTER_CRITICAL(&qKunci);
+  if (offlineQCount >= OFFLINE_Q_MAX) {
+    memmove(offlineQ, offlineQ + 1, sizeof(OfflineIncident) * (OFFLINE_Q_MAX - 1));
+    offlineQCount = OFFLINE_Q_MAX - 1;
+  }
+  offlineQ[offlineQCount++] = rec;
+  portEXIT_CRITICAL(&qKunci);
+  simpanAntreanInsiden();
+}
+
+void hapusAntreanInsiden(uint32_t id) {
+  bool removed = false;
+  portENTER_CRITICAL(&qKunci);
+  if (offlineQCount > 0 && offlineQ[0].id == id) {
+    for (int i = 1; i < offlineQCount; i++) offlineQ[i - 1] = offlineQ[i];
+    offlineQCount--;
+    removed = true;
+  }
+  portEXIT_CRITICAL(&qKunci);
+  if (removed) simpanAntreanInsiden();
+}
+
+// Dipanggil dari loop utama (bukan dari bacaSensor) agar simulasi sensor.py
+// tetap menguji logika keputusan murni.
+void catatInsidenLokal() {
+  bool danger = gasAktif || apiAktif;
+  if (danger && !localIncActive) {
+    if (++offlineSeq == 0) offlineSeq = 1;
+    localInc = {};
+    localInc.id = offlineSeq;
+    localInc.start = sekarangEpoch();
+    localInc.minApi = apiAktif ? (uint16_t)min(apiValue, 4095) : 4095;
+    localInc.peakDelta = (gasAktif && gasDelta > 0) ? (uint16_t)min(gasDelta, 4095) : 0;
+    localInc.causes = (gasAktif ? 1 : 0) | (apiAktif ? 2 : 0);
+    localInc.flags = 0;
+    localIncWasOffline = !linkKeServer();
+    localIncActive = true;
+    simpanAntreanInsiden();
+  } else if (danger && localIncActive) {
+    localInc.causes |= (gasAktif ? 1 : 0) | (apiAktif ? 2 : 0);
+    if (gasAktif && gasDelta > 0) {
+      uint16_t pd = (uint16_t)min(gasDelta, 4095);
+      if (pd > localInc.peakDelta) localInc.peakDelta = pd;
+    }
+    if (apiAktif && apiValue < localInc.minApi) localInc.minApi = (uint16_t)max(0, min(apiValue, 4095));
+    if (buzzerMuted) localInc.flags |= 1;
+    if (valveManual || bahaya) localInc.flags |= 2;
+  } else if (!danger && localIncActive) {
+    localIncActive = false;
+    localInc.end = sekarangEpoch();
+    if (buzzerMuted) localInc.flags |= 1;
+    if (valveManual) localInc.flags |= 2;
+    if (localInc.start == 0 || localInc.end == 0 || localInc.end < localInc.start) {
+      localInc.flags |= 8;
+      if (localInc.end < localInc.start) localInc.end = localInc.start;
+    }
+    if (localIncWasOffline && !linkKeServer()) antrekanInsidenOffline(localInc);
+  }
+}
+
 const char* boolJson(bool value) {
   return value ? "true" : "false";
 }
@@ -317,7 +443,7 @@ bool applyGuard(const Masuk& p){
 }
 void fetchGuard(){
  WiFiClientSecure client;client.setCACert(ROOT_CA);
- HTTPClient req;req.setTimeout(8000);
+ HTTPClient req;req.setTimeout(30000);
  bool ok=false;
  if(req.begin(client,serverEfektif+"/api/image?build="+String(otaBuild))){
   req.addHeader("X-Kunci-Alat",kunciEfektif);
@@ -367,7 +493,7 @@ void jalankanPerintahServer() {
       ok=readyGuard()&&valveManual&&otaReady&&p.args[0]>GUARD_BUILD;
       if(ok){
         otaBuild=p.args[0];abortUpdate=false;progress=1;
-        ok=xTaskCreatePinnedToCore(downloadGuard,"ota",14336,nullptr,1,nullptr,0)==pdPASS;
+        ok=xTaskCreatePinnedToCore(downloadGuard,"ota",16384,nullptr,1,nullptr,0)==pdPASS;
         if(!ok)progress=-1;
       }
       break;
@@ -438,10 +564,10 @@ void cekSerial() {
         Serial.println(">> Tes buzzer 1,5 detik (pola tititititi).");
       }
     } else if (c == 'w' || c == 'W') {
-      if (bahaya) Serial.println(">> Mode atur Wi-Fi ditolak: sedang ada bahaya.");
+      if (bahaya||audible.pending) Serial.println(">> Mode atur Wi-Fi ditolak: sedang ada alarm.");
       else mintaSetup = true;
-    } else if (c == 'h' || c == 'H' || c == '?') {
-      Serial.println("Serial: m = matikan/nyalakan buzzer, b = kalibrasi gas, t = tes buzzer, w = atur Wi-Fi, h = bantuan");
+    } else if (c == 'h' || c == 'H') {
+      Serial.println("Serial: m = matikan/nyalakan buzzer, b = kalibrasi gas, t = tes buzzer, w = atur Wi-Fi, ? = sandi hotspot setup, h = bantuan");
     }
   }
 }
@@ -469,7 +595,7 @@ void bacaSensor() {
   }
 
   gasValue = gasEnabled ? readAverage(PIN_GAS, 6) : 0;
-  if(!warmup)samples.add(gasValue);
+  if(gasEnabled&&!warmup)samples.add(gasValue);
   apiValue = flameEnabled ? bacaApi() : 4095;
   gasDelta = gasEnabled ? (gasValue - gasBaseline) : 0;
 
@@ -513,7 +639,7 @@ void bacaSensor() {
     }
   }
 
-  if(samples.fault)gasAktif=true;
+  if(gasEnabled&&samples.fault)gasAktif=true;
   bahaya = gasAktif || apiAktif;
   if(bahaya||warmup||trial||modeSetup||progress>0)valveManual=true;
   if(bahaya)abortUpdate=true;
@@ -614,7 +740,7 @@ void cetakStatus() {
 }
 
 // ---------- Telemetri & jaringan ----------
-void buatJson(char* out, size_t size, const Keadaan& d, int rssi, const char* ip, const char* ssid) {
+void buatJson(char* out, size_t size, const Keadaan& d, int rssi, const char* ip, const char* ssid, const OfflineIncident* rec) {
   char ssidAman[40];
   size_t j = 0;
   for (size_t i = 0; ssid[i] && j < sizeof(ssidAman) - 1; i++) {
@@ -626,14 +752,14 @@ void buatJson(char* out, size_t size, const Keadaan& d, int rssi, const char* ip
 
   char settings[144]={};size_t used=0;
   for(int i=0;i<15;i++)used+=snprintf(settings+used,sizeof(settings)-used,"%s%d",i?",":"",d.settings.v[i]);
-  snprintf(out, size,
+  int len = snprintf(out, size,
     "{\"pendingAlarm\":%d,\"protocol\":1,\"cfg\":[%s],\"stable\":%s,\"fault\":%s,\"filtered\":%d,\"build\":%d,\"otaReady\":%s,\"progress\":%d,"
     "\"fw\":\"%s\",\"id\":\"%s\",\"gas\":%d,\"gasBaseline\":%d,\"gasDelta\":%d,"
     "\"gasMargin\":%d,\"gasEnabled\":%s,\"api\":%d,\"flameThreshold\":%d,"
     "\"flameEnabled\":%s,\"warmup\":%s,\"warmupLeft\":%lu,\"adaGas\":%s,"
     "\"adaApi\":%s,\"bahaya\":%s,\"buzzerMuted\":%s,\"buzzerNyala\":%s,"
     "\"valveTutup\":%s,\"valveManual\":%s,\"relayNyala\":%s,\"uptime\":%lu,\"rssi\":%d,"
-    "\"ip\":\"%s\",\"ssid\":\"%s\",\"cmdId\":%lu,\"cmdOk\":%s}",
+    "\"ip\":\"%s\",\"ssid\":\"%s\",\"cmdId\":%lu,\"cmdOk\":%s",
     int(d.mask),settings,boolJson(d.stable),boolJson(d.fault),d.filtered,GUARD_BUILD,boolJson(otaReady),progress.load(),
     FIRMWARE, ID_ALAT, d.gas, d.gasBaseline, d.gasDelta, d.gasMargin,
     boolJson(d.gasEnabled), d.api, d.flameThreshold, boolJson(d.flameEnabled),
@@ -642,6 +768,17 @@ void buatJson(char* out, size_t size, const Keadaan& d, int rssi, const char* ip
     boolJson(d.buzzerNyala), boolJson(d.valveTutup), boolJson(d.valveManual),
     boolJson(d.relayNyala), (unsigned long)d.uptime, rssi, ip, ssidAman,
     (unsigned long)d.cmdId, boolJson(d.cmdOk));
+  if (len < 0 || (size_t)len >= size) return;
+  if (rec) {
+    len += snprintf(out + len, size - len,
+      ",\"rec\":{\"id\":%lu,\"start\":%lu,\"end\":%lu,\"peakDelta\":%u,\"minApi\":%u,\"causes\":%u,\"flags\":%u}",
+      (unsigned long)rec->id, (unsigned long)rec->start, (unsigned long)rec->end,
+      (unsigned)rec->peakDelta, (unsigned)rec->minApi, (unsigned)rec->causes, (unsigned)rec->flags);
+  }
+  if (len > 0 && (size_t)len < size - 1) {
+    out[len++] = '}';
+    out[len] = 0;
+  }
 }
 
 void prosesBalasan(const String& reply, uint32_t* lastCmd) {
@@ -704,6 +841,7 @@ bool kirimKeServer(const char* body, bool https, HTTPClient& http,
   http.end();
 
   if (code != 200) {
+    lastServerOkMs = 0;
     Serial.printf("Gagal kirim ke server (kode %d)", code);
     if (code == 401) Serial.print(" - KUNCI_ALAT tidak sama dengan server (atur lewat mode Wi-Fi / dashboard)");
     else if (code == 404) Serial.print(" - cek alamat server");
@@ -712,6 +850,7 @@ bool kirimKeServer(const char* body, bool https, HTTPClient& http,
     return false;
   }
 
+  lastServerOkMs = millis();
   if(https)verifiedLink=true;
   prosesBalasan(reply, lastCmd);
   return true;
@@ -871,12 +1010,18 @@ void tugasJaringan(void* param) {
     IPAddress ip = WiFi.localIP();
     char ipStr[20];
     snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-    char body[1280];
-    buatJson(body, sizeof(body), d, WiFi.RSSI(), ipStr, (pakaiCadangan ? ssidCadangan : ssidEfektif).c_str());
+    OfflineIncident recBuf = {};
+    bool hasRec = false;
+    portENTER_CRITICAL(&qKunci);
+    if (offlineQCount > 0) { recBuf = offlineQ[0]; hasRec = true; }
+    portEXIT_CRITICAL(&qKunci);
+    char body[1536];
+    buatJson(body, sizeof(body), d, WiFi.RSSI(), ipStr, (pakaiCadangan ? ssidCadangan : ssidEfektif).c_str(), hasRec ? &recBuf : nullptr);
 
     bool ok = kirimKeServer(body, https, http, secureClient, plainClient, &lastCmd);
     lastSent = millis();
     if (ok) {
+      if (hasRec) hapusAntreanInsiden(recBuf.id);
       static bool reported=false;
       if(!reported){Serial.println("GUARD ONLINE "+WiFi.SSID());reported=true;}
       authFailures = 0;
@@ -1044,7 +1189,7 @@ void tanganiTidakDitemukan() {
 }
 
 void masukModeSetup() {
-  if(progress>0||trial||modeSetup)return;
+  if(progress>0||trial||modeSetup||bahaya||audible.pending)return;
   modeSetup = true;
   buzzerSet(0);
   currentFreq = -1;
@@ -1072,11 +1217,12 @@ void masukModeSetup() {
   Serial.println("Halaman setup biasanya terbuka otomatis. Jika tidak, buka: http://lpg.guard");
   Serial.print("Cadangan: http://");
   Serial.println(ip);
+  Serial.println("Sandi hotspot: kirim karakter ? di Serial Monitor untuk menampilkannya.");
   Serial.println("Tekan tombol reset / tunggu 5 menit untuk keluar dari mode ini.");
 
   unsigned long mulai = millis();
   while (true) {
-    bacaSensor();kendalikanKeluaran();
+    bacaSensor();catatInsidenLokal();kendalikanKeluaran();
     cekSerial();
     dnsServer.processNextRequest();
     webServer.handleClient();
@@ -1100,6 +1246,7 @@ void setup() {
 
   Serial.println("GUARD-BUILD-" GUARD_STRING(GUARD_BUILD));
   muatKonfigurasi();
+  muatAntreanInsiden();
   Preferences localSetup;
   if(localSetup.begin("lpg",false)){
     setupPass=localSetup.getString("apPass","");
@@ -1135,7 +1282,9 @@ void setup() {
 
   warmup = gasEnabled;
   warmupStart = millis();
-  if (!gasEnabled) gasBaseline = 0;
+  // Pastikan telemetri selama pemanasan memakai baseline valid (tersimpan atau
+  // referensi sementara 140) agar protokol cfg tervalidasi dan tidak ditolak server.
+  gasBaseline = gasEnabled ? (adaBaselineTersimpan ? baselineTersimpan : 140) : 0;
 
   bersama.gasEnabled = gasEnabled;
   bersama.flameEnabled = flameEnabled;
@@ -1154,16 +1303,17 @@ void setup() {
   else Serial.println("Wi-Fi utama belum diatur.");
   if (ssidCadangan.length() > 0) Serial.printf("Wi-Fi cadangan: %s\n", ssidCadangan.c_str());
   if (gasEnabled) Serial.println("Pemanasan sensor gas 60 detik. Deteksi api plug-and-play aktif otomatis.");
-  Serial.println("Serial: m = buzzer, b = kalibrasi gas, t = tes buzzer, w = atur Wi-Fi, h = bantuan");
+  Serial.println("Serial: m = buzzer, b = kalibrasi gas, t = tes buzzer, w = atur Wi-Fi, ? = sandi hotspot setup, h = bantuan");
 
   xTaskCreatePinnedToCore(tugasJaringan, "jaringan", 16384, nullptr, 1, nullptr, 0);
 }
 
 void loop() {
   bacaSensor();
+  catatInsidenLokal();
   jalankanPerintahServer();
   if(trial&&millis()>95000){
-    if(verifiedLink&&samples.stable(gasValue)&&!bahaya&&WiFi.status()==WL_CONNECTED&&valveManual&&
+    if(verifiedLink&&!samples.fault&&!bahaya&&WiFi.status()==WL_CONNECTED&&valveManual&&
       esp_ota_mark_app_valid_cancel_rollback()==ESP_OK)trial=false;
     else if(millis()>150000)esp_ota_mark_app_invalid_rollback_and_reboot();
   }
@@ -1180,7 +1330,7 @@ void loop() {
     }
   }
   if (mintaSetup && progress<=0) {
-    if (!bahaya) {
+    if (!bahaya&&!audible.pending) {
       mintaSetup = false;
       masukModeSetup();
     }

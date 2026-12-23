@@ -13,6 +13,7 @@
     "test": "node --test backend/test/server.test.js"
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "web-push": "^3.6.7"
   }
 }

@@ -789,8 +789,8 @@ test('konfigurasi live wajib punya kunci dan sandi', () => {
 
 import {defaults,check} from '../../dashboard/guard.js';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
-const enhanced=()=>baseFrame({protocol:1,cfg:defaults,stable:true,build:2400,otaReady:true,
-  valveTutup:true,valveManual:true,relayNyala:false,gasBaseline:140,gas:145,gasDelta:5});
+const enhanced=()=>baseFrame({protocol:1,cfg:defaults,stable:true,fault:false,filtered:145,progress:0,
+  pendingAlarm:0,build:2400,otaReady:true,valveTutup:true,valveManual:true,relayNyala:false,gasBaseline:140,gas:145,gasDelta:5});
 test('400 absolut dan +400 berbeda, validasi batas, tipe dan histeresis',()=>{
  assert.equal(check([1,400,...defaults.slice(2)],140),'');
  assert.ok(check([1,400,...defaults.slice(2)],390));
@@ -875,5 +875,102 @@ test('buzzer dibisukan tidak menghapus insiden gabungan',async()=>{
   await postFrame(base,{...gas,adaApi:true,flameEnabled:true,api:830,pendingAlarm:2,buzzerNyala:true,buzzerMuted:false});
   const [inc]= (await getState(base,op)).incidents;
   assert.equal(inc.mutedDuring,true);assert.deepEqual(inc.causes,['gas','api']);
+ }finally{await app.close();}
+});
+
+test('antrean insiden offline tersinkron, dedupe, validasi, dan endpoint riwayat',async()=>{
+ const {app,base}=await startApp();
+ try{
+  const op=await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+  const viewer=await login(base,'pemantau',ENV.LIVE_VIEWER_PASSWORD);
+  const rec={id:77,start:1700000000,end:1700000025,peakDelta:275,minApi:120,causes:3,flags:2};
+  const frame={...enhanced(),pendingAlarm:3,buzzerNyala:true,valveTutup:true,valveManual:true,adaGas:false,adaApi:false,bahaya:false};
+  assert.equal((await postFrame(base,{...enhanced(),rec:{...rec,minApi:5000}})).status,400);
+  assert.equal((await postFrame(base,{...frame,rec})).status,200);
+  assert.equal((await postFrame(base,{...frame,rec})).status,200);
+  const state=await getState(base,op);
+  assert.equal(state.incidents.length,1);
+  assert.equal(state.telemetry.rec,undefined);
+  const inc=state.incidents[0];
+  assert.equal(inc.source,'offline');
+  assert.deepEqual(inc.causes,['gas','api']);
+  assert.equal(inc.gasDetected,true);assert.equal(inc.apiDetected,true);
+  assert.equal(inc.durationMs,25000);
+  assert.equal(inc.peakGasDelta,275);
+  assert.equal(inc.minApi,120);
+  assert.equal(inc.valveClosed,true);
+  assert.equal(inc.startedAt,new Date(1700000000000).toISOString());
+  assert.equal(inc.endedAt,new Date(1700000025000).toISOString());
+  const all=await fetch(`${base}/api/incidents?limit=100`,{headers:{cookie:viewer}});
+  assert.equal(all.status,200);
+  const body=await all.json();
+  assert.equal(body.total,1);assert.equal(body.incidents.length,1);
+  assert.equal((await fetch(`${base}/api/incidents`)).status,401);
+  const approx=await postFrame(base,{...enhanced(),rec:{...rec,id:78,start:0,end:0,flags:10}});
+  assert.equal(approx.status,200);
+  const after=await getState(base,op);
+  assert.equal(after.incidents.length,2);
+  const synced=after.incidents.find((i)=>i.source==='offline'&&i.causes.includes('gas')&&i.durationMs===0);
+  assert.ok(synced);assert.equal(synced.estimatedTime,true);assert.equal(synced.recovered,true);
+ }finally{await app.close();}
+});
+
+test('telemetri pemanasan 2.4 dengan baseline sementara 0 tetap diterima',async()=>{
+ const {app,base}=await startApp();
+ try{
+  const frame={...enhanced(),warmup:true,warmupLeft:50,gasBaseline:0,gas:150,gasDelta:150,stable:false,valveTutup:true,valveManual:true};
+  const res=await postFrame(base,frame);
+  assert.equal(res.status,200);
+  const state=await getState(base,await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD));
+  assert.equal(state.telemetry.warmup,true);
+  assert.equal(state.telemetry.gasBaseline,0);
+ }finally{await app.close();}
+});
+
+test('penyimpanan cloud menyimpan dan memuat ulang insiden serta kejadian',async()=>{
+ let stored=null;
+ const cloud={available:true,async load(){return stored;},async save(data){stored=JSON.parse(JSON.stringify(data));return true;},async close(){}};
+ const boot=async()=>{
+  const app=createApp({env:ENV,demo:false,dataDir:null,cloud,autoTick:false,autoSim:false});
+  const addr=await app.listen(0,'127.0.0.1');
+  await app.store.loadCloud();
+  return {app,base:`http://127.0.0.1:${addr.port}`};
+ };
+ const first=await boot();
+ const rec={id:501,start:1700000000,end:1700000010,peakDelta:200,minApi:250,causes:1,flags:2};
+ if((await postFrame(first.base,{...enhanced(),rec})).status!==200)throw new Error('post gagal');
+ first.app.store.flush();
+ await first.app.store.cloudSave;
+ await first.app.close();
+ assert.ok(stored && stored.incidents.length===1 && stored.events.length>0);
+ const second=await boot();
+ try {
+  assert.equal(second.app.store.incidents.length,1);
+  assert.equal(second.app.store.incidents[0].offlineId,'esp32-01:501');
+  assert.ok(second.app.store.events.some((e)=>e.title==='Alarm offline tersinkron'));
+ } finally { await second.app.close(); }
+});
+
+test('pengakuan alarm terkunci tercatat pada insiden setelah sensor pulih',async()=>{
+ const {app,base}=await startApp();
+ try{
+  const op=await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+  const active={...enhanced(),pendingAlarm:1,adaGas:true,bahaya:true,buzzerNyala:true,valveTutup:true,valveManual:true};
+  await postFrame(base,active);
+  await postFrame(base,{...active,pendingAlarm:1,adaGas:false,bahaya:false,buzzerNyala:true,valveTutup:true,valveManual:true});
+  let state=await getState(base,op);
+  assert.equal(state.incidents.length,1);
+  assert.equal(state.incidents[0].buzzerLatched,true);
+  assert.equal(state.incidents[0].acknowledgedAt,null);
+  const r=await command(base,op,'mute');assert.equal(r.status,202);
+  const pendingId=(await r.json()).command.id;
+  await postFrame(base,{...active,pendingAlarm:0,adaGas:false,bahaya:false,buzzerNyala:false,buzzerMuted:false,valveTutup:true,valveManual:true,cmdId:pendingId,cmdOk:true});
+  state=await getState(base,op);
+  assert.equal(state.command.last.cmd,'mute');assert.equal(state.command.last.ok,true);
+  assert.ok(state.incidents[0].acknowledgedAt);
+  assert.equal(state.incidents[0].acknowledgedBy,'operator');
+  assert.equal(state.incidents[0].mutedDuring,true);
+  assert.equal(state.incidents[0].deviceId,'esp32-01');
+  assert.ok(state.events.some((e)=>e.title==='Alarm diakui'));
  }finally{await app.close();}
 });

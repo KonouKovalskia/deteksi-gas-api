@@ -7,3 +7,5 @@ backend/.env
 *.pem
 *.lpg
 out/
+
+firmware/deteksi_gas_web/build/

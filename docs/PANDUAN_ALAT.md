@@ -2,6 +2,14 @@
 
 Panduan praktis merakit, meng-upload firmware, mengatur Wi-Fi dari HP, dan mengatasi masalah.
 
+> **Pembaruan firmware v2.4 (wajib baca [MULAI.md](../MULAI.md)):**
+> - Alarm gas/api kini **terkunci**: buzzer tetap berbunyi sampai **Matikan Buzzer**/serial `m`, walaupun sensor sudah pulih. Bit alarm belum diakui disimpan di NVS.
+> - Relay/katup **tertutup saat boot dan setelah alarm**; operator harus membuka manual setelah verifikasi. Mute tidak membuka katup. Posisi relay bukan umpan balik mekanis katup.
+> - Pengaturan sensor (mode relatif/absolut, margin gas default **+150**, hysteresis, waktu pemulihan, ambang api, pola bunyi) dapat diubah dari **Perangkat → Pengaturan perangkat** di HP dan dikonfirmasi ESP32; disimpan di NVS `lpg/cfg1`.
+> - Hotspot `LPG-Guard-Setup` kini **memakai sandi**: kirim `?` di Serial Monitor 115200 untuk melihat `SETUP-PASS ...`; pintu masuk `http://lpg.guard` atau `http://192.168.4.1`.
+> - Insiden offline (hingga 8) diantrekan di NVS lalu disinkronkan otomatis; riwayat server hingga 500 insiden (ekspor CSV memuat semuanya).
+> - Pembaruan firmware bertanda tangan dapat diunggah lewat **Perangkat → Pembaruan firmware** (paket `.lpg` build lebih baru). Core Arduino yang dipakai v2.4: **esp32 3.3.7**.
+
 ## 1. Kebutuhan
 
 - ESP32 DOIT DEVKIT V1 (30 pin) + kabel USB data (hanya untuk upload pertama)
@@ -51,8 +59,9 @@ Firmware v2.3 menyimpan **dua profil Wi-Fi** di NVS: utama (`jaringan`) dan cada
 Mode setup juga terbuka otomatis bila Wi-Fi belum diatur, kunci ditolak server 3×, Wi-Fi putus >60 detik, atau dipicu dari **Perangkat → Ganti Wi-Fi ESP32** / Serial `w`.
 
 1. Colok ESP32 ke adaptor. Tunggu 5–30 detik (bila dua profil tersimpan dicoba bergantian).
-2. Di HP, buka daftar Wi-Fi dan sambungkan ke **`LPG-Guard-Setup`** (tanpa sandi). Pilih tetap tersambung bila muncul peringatan "tanpa internet".
-3. Halaman setup biasanya **terbuka otomatis** di browser HP. Jika tidak, matikan data seluler sementara lalu buka `http://lpg.guard` (cadangan `http://192.168.4.1`).
+2. Dapatkan **sandi hotspot setup** dengan menghubungkan USB ke laptop (sekali saja), buka Serial Monitor 115200 dan kirim karakter `?`; catat `SETUP-PASS ...`. Sandi tersimpan di NVS `lpg/apPass`.
+3. Di HP, sambungkan ke **`LPG-Guard-Setup`** memakai sandi tersebut. Pilih tetap tersambung bila muncul peringatan "tanpa internet".
+4. Halaman setup biasanya **terbuka otomatis** di browser HP. Jika tidak, matikan data seluler sementara lalu buka `http://lpg.guard` (cadangan `http://192.168.4.1`).
 4. Tekan **Pindai Wi-Fi sekitar**, pilih Wi-Fi rumah / **hotspot HP 2,4 GHz**, isi sandi. Untuk hotspot HP, aktifkan hotspot 2,4 GHz (bukan 5 GHz saja); bila HP memakai WPA3-only, atur ke WPA2/WPA3 kompatibel.
 5. Isi **Alamat server** `https://lpg-guard.onrender.com` (default).
 6. Tempel **KUNCI_ALAT** dari Render → Environment. Kunci minimal 16 karakter dan harus sama dengan di server.
@@ -68,14 +77,15 @@ Catatan:
 
 ## 5. Perilaku buzzer, alarm, dan katup
 
-- Buzzer bahaya: gas = *tititititi* cepat (80 ms nyala/jeda, 2200 Hz); api = *tiiitt tiiitt* panjang (650 ms nyala, 350 ms jeda, 3200 Hz). Tes buzzer dari dashboard: pola gas 1,5 detik.
-- Saat menyala: pemanasan sensor gas 60 detik (baseline diambil dari NVS bila ada, atau dihitung & disimpan saat udara bersih). Sensor api tetap aktif selama pemanasan.
-- Sensor api plug-and-play: KY-026 cukup dipasang ke GPIO32 (AO). `bacaApi()` mengecek pin dengan pull-up internal; saat sensor dicopot pin melayang dibaca aman **4095** (tidak alarm palsu), saat sensor terpasang pembacaan ADC asli dipakai dan alarm api aktif di bawah 1500 ADC. Tidak perlu mengubah `PAKAI_SENSOR_API` atau upload ulang.
+- Buzzer bahaya (v2.4, dapat diubah dari Pengaturan perangkat): gas = *tititititi* cepat (default 80 ms nyala/jeda, 2200 Hz); api = *tiiitt tiiitt* panjang (default 650 ms nyala, 350 ms jeda, 3200 Hz). Tes buzzer dari dashboard: pola gas 1,5 detik.
+- Saat menyala: pemanasan sensor gas 60 detik (baseline diambil dari NVS; bila belum ada dipakai referensi sementara 140 dan tidak disimpan). Sensor api tetap aktif selama pemanasan.
+- Sensor api plug-and-play: KY-026 cukup dipasang ke GPIO32 (AO). `bacaApi()` mengecek pin dengan pull-up internal; saat sensor dicopot pin melayang dibaca aman **4095** (tidak alarm palsu), saat sensor terpasang pembacaan ADC asli dipakai dan alarm api aktif di bawah 1500 ADC (default). Tidak perlu mengubah `PAKAI_SENSOR_API` atau upload ulang.
 - Bahaya → status merah, buzzer berbunyi, katup menutup, kirim data langsung.
-- **Matikan Buzzer** → suara berhenti, status tetap merah. Tidak mengunci; begitu gas/api hilang (setelah jeda aman 3 detik gas / 1 detik api), alarm pulih otomatis dan kejadian baru akan berbunyi lagi.
-- Katup manual: tombol Tutup/Buka katup. Buka katup ditolak saat bahaya aktif. Katup terbuka otomatis setelah aman kecuali sebelumnya ditutup manual.
-- Relay fail-safe: relay ON = katup terbuka; relay OFF = katup tertutup (LED relay mati dan koil senyap adalah normal). Telemetri mengirim `relayNyala` dan dashboard menampilkan Relay ON/OFF di halaman Perangkat.
-- Kalibrasi ulang baseline: tombol **Kalibrasi ulang gas** di Perangkat atau serial `b`, dilakukan di udara bersih saat aman.
+- **Alarm terkunci (v2.4):** **Matikan Buzzer** menghentikan suara dan mengakui insiden; status sensor tetap BAHAYA sampai gas/api pulih. Jika sensor pulih lebih dulu, status menjadi **ALARM TERSIMPAN** dan buzzer tetap berbunyi sampai diakui manual. Sumber bahaya baru memicu buzzer lagi. Insiden selesai saat sensor pulih walaupun buzzer belum diakui.
+- Katup manual: tombol Tutup/Buka katup. Buka katup ditolak saat bahaya/alarm belum diakui atau sinyal belum stabil; pada v2.4 katup **tidak** terbuka otomatis setelah aman—operator harus membuka manual.
+- Relay fail-safe: relay ON = katup terbuka; relay OFF = katup tertutup (LED relay mati dan koil senyap adalah normal). Saat boot relay tertutup. Telemetri mengirim `relayNyala` dan dashboard menampilkan Relay ON/OFF di halaman Perangkat.
+- Kalibrasi ulang baseline: tombol **Kalibrasi ulang gas** di Perangkat atau serial `b`, hanya saat udara bersih, alarm tidak aktif, katup tertutup manual, dan sinyal stabil 30 detik. Baseline manual (30–3944 ADC) harus dalam ±15 ADC dari rerata.
+- Pengaturan dari HP: **Perangkat → Pengaturan perangkat** menampilkan nilai aktual ESP32, pratinjau ambang efektif, validasi, Terapkan/Muat dari alat, dan konfirmasi ACK dari perangkat. Perubahan disimpan di NVS dan tetap ada setelah restart. Perubahan diblokir saat alarm/pemanasan/tidak stabil.
 
 ## 5b. Notifikasi HP
 
