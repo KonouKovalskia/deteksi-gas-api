@@ -1194,7 +1194,7 @@ function renderHero() {
   $('#hero-location').textContent = location;
 
   const eyebrowMap = {
-    danger: 'Bahaya terdeteksi',
+    danger: t?.bahaya ? 'Bahaya terdeteksi' : 'Menunggu konfirmasi',
     'danger-muted': 'Bahaya terdeteksi',
     warmup: 'Sensor sedang pemanasan',
     safe: 'Status saat ini',
@@ -1203,19 +1203,19 @@ function renderHero() {
   };
   $('#hero-eyebrow').textContent = eyebrowMap[kind] || 'Status saat ini';
 
-  let title = 'MENUNGGU';
+  let title = 'Menunggu';
   let desc = 'Menghubungkan ke panel…';
   let pillIcon = 'i-clock';
   let pillText = 'Menunggu data perangkat';
   let action = null;
 
   if (kind === 'never') {
-    title = 'MENUNGGU';
+    title = 'Menunggu';
     desc = 'Belum ada data dari perangkat. Jika ESP32 baru dinyalakan, atur Wi-Fi lewat hotspot LPG-Guard-Setup (sandi dari Serial Monitor dengan kirim ?).';
     pillIcon = 'i-wifi';
     pillText = 'Menunggu perangkat terhubung';
   } else if (kind === 'offline') {
-    title = 'TERPUTUS';
+    title = 'Terputus';
     const age = lastReceivedLocal != null ? Date.now() - lastReceivedLocal : 0;
     if (t.bahaya) {
       desc = `Data terakhir ${ageText(age)}. Sebelum terputus, terdeteksi ${causeShort(t)}. Jauhi area sampai perangkat terhubung kembali.`;
@@ -1231,10 +1231,10 @@ function renderHero() {
       pillText = 'Perangkat tidak mengirim data';
     }
   } else if (kind === 'danger' || kind === 'danger-muted') {
-    title = t.bahaya?'BAHAYA':'ALARM TERSIMPAN';
+    title = t.bahaya ? 'Bahaya' : 'Alarm tersimpan';
     const phrase = causePhrase(t);
     if (t.buzzerMuted) {
-      desc = `${phrase}! Buzzer sudah dimatikan, tetapi status bahaya tetap aktif sampai gas dan api hilang.`;
+      desc = `${phrase}. Suara dimatikan, tetapi bahaya masih aktif.`;
       pillIcon = 'i-bell-off';
       pillText = role === 'operator' ? 'Buzzer dibisukan · bahaya masih aktif' : 'Buzzer dibisukan · khusus operator';
       if (role === 'operator') {
@@ -1254,18 +1254,20 @@ function renderHero() {
     }
   } else if (kind === 'warmup') {
     const left = Math.max(1, t.warmupLeft || 0);
-    title = 'PEMANASAN';
+    title = 'Pemanasan';
     desc = `Sensor gas sedang pemanasan di udara bersih. Sekitar ${left} detik lagi.${t.flameEnabled ? ' Sensor api tetap dipantau.' : ''}`;
     pillIcon = 'i-clock';
     pillText = `Pemanasan sensor gas · ${left} dtk`;
   } else {
-    title = 'AMAN';
+    const checkFlame = !state.demo && t.flameEnabled && t.api === 4095;
+    title = checkFlame ? 'Siaga' : 'Aman';
     desc = '';
-    pillIcon = 'i-check';
-    pillText = t.valveManual ? 'Zona aman · katup ditutup manual' : 'Zona aman · LPG Guard berjaga';
+    pillIcon = checkFlame ? 'i-info' : 'i-check';
+    pillText = checkFlame ? 'Periksa sensor api' : t.valveManual ? 'Katup ditutup manual' : 'Tidak ada alarm aktif';
   }
 
-  $('#hero-title').textContent = title;
+  const heading = $('#hero-title');
+  if (heading.textContent !== title) heading.textContent = title;
   const descEl = $('#hero-desc');
   descEl.textContent = desc;
   descEl.hidden = !desc;
@@ -1320,25 +1322,16 @@ function renderNotice() {
   let actionType = '';
 
   if (kind === 'danger') {
-    tone = 'coral';
-    title = `Bahaya aktif — ${causePhrase(t).toLowerCase()}`;
-    detail = `${t.adaGas ? 'Gas' : ''}${t.adaGas && t.adaApi ? ' dan ' : ''}${t.adaApi ? 'api' : ''} terdeteksi. Buzzer berbunyi dan katup menutup otomatis.${isOperator() ? ' Tekan Matikan Buzzer untuk membisukan suara.' : ' Hanya operator yang dapat mengontrol.'}`;
-    if (isOperator() && !state.command?.pending && !actionBusy) {
-      actionLabel = 'Matikan Buzzer';
-      actionType = 'mute';
-    }
-    if(t.pendingAlarm&&!t.bahaya){
-      title='Insiden '+['','gas','api','gas dan api'][t.pendingAlarm]+' menunggu konfirmasi';
-      detail='Periksa lokasi. Matikan buzzer untuk mengakui alarm. Catatan insiden tetap tersimpan.';
+    // The hero carries the only primary alarm action. Keep context here.
+    if (t.pendingAlarm && !t.bahaya) {
+      tone = 'amber';
+      title = 'Pemicu terakhir: ' + ['', 'gas', 'api', 'gas dan api'][t.pendingAlarm];
+      detail = 'Konfirmasi mematikan suara tanpa menghapus riwayat insiden.';
     }
   } else if (kind === 'danger-muted') {
     tone = 'amber';
-    title = 'Buzzer dibisukan';
-    detail = `Status bahaya tetap aktif sampai ${causeShort(t)} hilang. Alarm pulih otomatis setelah aman, lalu siap untuk kejadian berikutnya.`;
-    if (isOperator() && !state.command?.pending && !actionBusy) {
-      actionLabel = 'Nyalakan Buzzer lagi';
-      actionType = 'unmute';
-    }
+    title = 'Pemantauan tetap aktif';
+    detail = 'Jika sumber bahaya baru terdeteksi, buzzer akan berbunyi lagi.';
   } else if (kind === 'warmup') {
     tone = 'amber';
     title = 'Pemanasan sensor gas';
@@ -1363,7 +1356,7 @@ function renderNotice() {
   } else if (kind === 'safe' && t.valveManual) {
     tone = 'sky';
     title = 'Katup ditutup manual';
-    detail = 'Aliran gas ditutup lewat panel kendali. Buka katup untuk mengalirkan gas lagi.';
+    detail = 'Perintah tutup aktif. Pastikan kondisi di lokasi sebelum membuka katup.';
     if (isOperator() && !state.command?.pending && !actionBusy) {
       actionLabel = 'Buka katup';
       actionType = 'valve_open';
@@ -1444,6 +1437,7 @@ function renderSummary() {
     }
 
     if (!t.flameEnabled) setTile('tile-api', '—', 'Menunggu sensor', 'neutral');
+    else if (online && !state.demo && !t.adaApi && t.api === 4095) setTile('tile-api', '4095', 'Cek sensor', 'warn');
     else setTile('tile-api', String(t.api), online ? `Batas < ${t.flameThreshold}` : 'Data terakhir', online ? (t.adaApi ? 'danger' : 'ok') : 'stale');
   }
 }
@@ -1634,79 +1628,158 @@ function updateGauge(prefix, { ratio = 0, thresholdRatio = null, warnFrom = null
   }
 }
 
+function paintClassic(key, t, enabled, warm, detail) {
+  const gas = key === 'gas';
+  const margin = t?.gasMargin || 400;
+  const max = Math.max(1, margin * 2);
+  const threshold = gas ? margin / max : 1 - (t?.flameThreshold || 1500) / 4095;
+  const ratio = !enabled || warm ? 0 : gas ? t.gasDelta / max : 1 - t.api / 4095;
+  const delta = enabled && gas ? (t.gasDelta >= 0 ? '+' : '') + t.gasDelta : '';
+  $(`#${key}-value`).textContent = !enabled ? '–' : warm ? Math.max(0,t.warmupLeft || 0) : gas ? delta : t.api;
+  $(`#${key}-unit`).textContent = warm ? 'detik pemanasan' : gas ? 'Δ ADC dari baseline' : 'ADC';
+  $(`#${key}-threshold-label`).textContent = !enabled ? '–' : gas ? `Ambang +${margin}` : `Batas < ${t.flameThreshold}`;
+  if (gas) $('#gas-max-label').textContent = enabled ? `+${max}` : '–';
+  updateGauge(key, {ratio, thresholdRatio: enabled ? threshold : null, warnFrom:threshold - 0.1});
+  $(`#${key}-gauge`).setAttribute('aria-label', `${gas ? 'Gas' : 'Api'}: ${enabled ? t[key] + ' ADC' : '–'}. ${detail}`);
+}
+
+const DIAL = { cx:140, cy:126, start:150, sweep:240 };
+
+function dialPoint(radius, angle) {
+  const rad = angle * Math.PI / 180;
+  return [DIAL.cx + radius * Math.cos(rad), DIAL.cy + radius * Math.sin(rad)]
+    .map(x => x.toFixed(2)).join(' ');
+}
+
+function dialArc(radius, from, to) {
+  if (to <= from) return '';
+  return `M${dialPoint(radius,from)} A${radius} ${radius} 0 ${to-from>180 ? 1 : 0} 1 ${dialPoint(radius,to)}`;
+}
+
+// Static dial geometry. Only the arc, pointer and numbers change with telemetry.
+function prepareDial(svg) {
+  const arc = dialArc(101, DIAL.start, DIAL.start + DIAL.sweep);
+  for (const ring of svg.querySelectorAll('.dial-track, .dial-fill')) ring.setAttribute('d', arc);
+  const ticks = ['', ''];
+  for (let i=0; i<=48; i++) {
+    const angle = DIAL.start + i * DIAL.sweep / 48;
+    const major = i % 4 === 0;
+    ticks[Number(major)] += `M${dialPoint(major ? 76 : 82,angle)}L${dialPoint(88,angle)}`;
+  }
+  svg.querySelector('.dial-minor').setAttribute('d',ticks[0]);
+  svg.querySelector('.dial-major').setAttribute('d',ticks[1]);
+  svg.dataset.ready = '1';
+}
+
+function paintDial(key, value, limit, max, unit, label) {
+  const svg = $(`#${key}-dial`);
+  if (!svg.dataset.ready) prepareDial(svg);
+  const gas = key === 'gas';
+  // Both pointers advance towards the red zone. A smaller flame ADC means a stronger signal.
+  const ratio = n => clamp(gas ? n / max : 1 - n / max, 0, 1);
+  const active = Number.isFinite(value) && Number.isFinite(limit);
+  const fraction = active ? ratio(value) : 0;
+  const angle = ratio(limit) * DIAL.sweep + DIAL.start;
+  const icon = cls => svg.querySelector('.dial-' + cls);
+  svg.classList.toggle('idle', !active);
+  icon('fill').style.strokeDashoffset = String(100 * (1 - fraction));
+  icon('pointer').style.transform = `rotate(${fraction * DIAL.sweep - 120}deg)`;
+  icon('limit').setAttribute('transform', `rotate(${angle - 270} 140 126)`);
+  icon('zone').setAttribute('d', active ? dialArc(115,angle,390) : '');
+  icon('normal').setAttribute('d', active ? dialArc(115,150,angle) : '');
+  icon('min').textContent = active ? (gas ? 0 : max) : '';
+  icon('max').textContent = active ? (gas ? max : 0) : '';
+  icon('value').textContent = value ?? '–';
+  icon('unit').textContent = unit;
+  icon('caption').textContent = active ? `Alarm ${gas ? '>' : '<'} ${limit}` : '';
+  svg.setAttribute('aria-label', `${gas ? 'Gas' : 'Api'}: ${value ?? '–'} ${unit}. ${label}. ${icon('caption').textContent}`);
+}
+
+// Keep gaps visible when the device misses a run of samples.
+function renderTrace(key) {
+  const trace = $(`#${key}-trace`);
+  const end = samples.at(-1)?.t;
+  if (trace.dataset.stamp === String(end)) return;
+  trace.dataset.stamp = String(end);
+  const points = samples.filter(p => p.t > end - 60000 && Number.isFinite(p[key]) &&
+    (key === 'gas' ? p.gasEnabled && !p.warmup : p.flameEnabled));
+  if (points.length < 2) {
+    trace.setAttribute('d','');
+    return;
+  }
+  const vals = points.map(p => p[key]);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const mid = (lo + hi) / 2;
+  const span = Math.max(hi-lo, key === 'gas' ? 180 : 500);
+  trace.setAttribute('d',points.map((p,i) => {
+    const x = 120 - (end-p.t)/500;
+    const y = 15 - 24 * (p[key]-mid)/span;
+    return `${!i || p.t - points[i-1].t > 5000 ? 'M':'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+  }).join(''));
+}
+
 function renderSensors() {
   const t = state.telemetry;
-  const online = !!state.device?.online;
-  const gasCard = $('#gas-card');
-  const apiCard = $('#api-card');
-
-  // Gas
-  gasCard.classList.toggle('is-danger', !!t && !!t.gasEnabled && t.adaGas);
-  gasCard.classList.toggle('is-disabled', !!t && !t.gasEnabled);
-  gasCard.classList.toggle('is-warmup', !!t && t.gasEnabled && t.warmup && !t.adaGas);
-  gasCard.classList.toggle('is-warn', !!t && t.gasEnabled && online && t.warmup && !t.adaGas);
-  gasCard.classList.toggle('is-stale', !!t && !online);
-  const gasMax = Math.max(1, (t?.gasMargin || 400) * 2);
-  if (!t) {
-    setTag($('#gas-badge'), '—');
-    $('#gas-value').textContent = '—';
-    $('#gas-unit').textContent = 'ADC di atas baseline';
-    $('#gas-foot').textContent = 'Menunggu data perangkat.';
-    updateGauge('gas', { ratio: 0 });
-  } else {
-    const gasThreshold = clamp(t.gasMargin / gasMax, 0, 1);
-    const gasRatio = t.gasDelta / gasMax;
-    $('#gas-threshold-label').textContent = `Ambang +${t.gasMargin}`;
-    $('#gas-max-label').textContent = `+${gasMax}`;
-    if (!t.gasEnabled) {
-      setTag($('#gas-badge'), 'Nonaktif');
-      $('#gas-value').textContent = '—';
-      $('#gas-unit').textContent = 'Sensor gas dinonaktifkan';
-      $('#gas-foot').textContent = 'Sensor gas sedang dinonaktifkan.';
-      updateGauge('gas', { ratio: 0, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
-    } else if (online && t.warmup && !t.adaGas) {
-      setTag($('#gas-badge'), 'Pemanasan', 'amber');
-      $('#gas-value').textContent = String(Math.max(0, t.warmupLeft || 0));
-      $('#gas-unit').textContent = 'detik pemanasan';
-      $('#gas-foot').textContent = `Pembacaan ${t.gas} ADC · baseline dihitung setelah pemanasan selesai.`;
-      updateGauge('gas', { ratio: 0, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
+  const online = Boolean(state.device?.online);
+  for (const key of ['gas','api']) {
+    const gas = key === 'gas';
+    const enabled = gas ? t?.gasEnabled : t?.flameEnabled;
+    const danger = enabled && (gas ? t.adaGas : t.adaApi);
+    const warm = enabled && gas && t.warmup && !danger;
+    const fault = enabled && gas && t.fault;
+    const saturated = enabled && !gas && !danger && t.api === 4095 && !state.demo;
+    const card = $(`#${key}-card`);
+    card.classList.toggle('is-danger', Boolean(danger));
+    card.classList.toggle('is-stale', Boolean(t && !online));
+    card.classList.toggle('is-disabled', !enabled);
+    card.classList.toggle('is-warn', Boolean((warm || saturated) && online));
+    let label = 'Menunggu', tone = '', detail = 'Menunggu data perangkat';
+    let value = null, limit = null, max = 4095, unit = 'ADC';
+    if (t && !enabled) {
+      label = 'Nonaktif';
+      detail = 'Sensor tidak aktif';
+    } else if (warm) {
+      label = 'Pemanasan'; tone = 'amber';
+      value = Math.max(0,t.warmupLeft || 0);
+      unit = 'detik';
+      detail = `Pembacaan awal ${t.gas} ADC`;
+    } else if (enabled) {
+      value = t[key];
+      limit = gas ? t.gasBaseline + t.gasMargin : t.flameThreshold;
+      // Use raw ADC on the dial and the chart. Expand the gas scale for large readings.
+      if (gas) max = Math.min(4095, Math.max(50,Math.ceil(limit * 1.6 / 50)*50));
+      if (value > max) max = 4095;
+      label = fault ? 'Periksa sinyal' : danger ? 'Terdeteksi' : saturated ? 'Cek sensor' : 'Normal';
+      tone = danger || fault ? 'coral' : saturated ? 'amber' : 'mint';
+      detail = gas ? `Baseline ${t.gasBaseline} · Δ ${t.gasDelta > 0 ? '+' : ''}${t.gasDelta}`
+        : saturated ? 'ADC maksimum. Cek sambungan sensor.' : 'ADC lebih rendah = sinyal api lebih kuat';
+      if (fault) detail = 'Pembacaan gas bermasalah';
+    }
+    if (t && !online) {
+      label = danger ? 'Alarm terakhir' : 'Data lama'; tone = danger ? 'coral' : '';
+      detail = 'Terputus · data terakhir';
+    }
+    setTag($(`#${key}-badge`),label,tone);
+    $(`#${key}-foot`).textContent = detail;
+    if (document.documentElement.dataset.layout === 'classic') {
+      paintClassic(key,t,enabled,warm,detail);
     } else {
-      setTag($('#gas-badge'), t.fault?'Periksa sinyal':t.adaGas ? 'Terdeteksi' : online ? 'Aman' : 'Data lama', t.adaGas ? 'coral' : online ? 'mint' : '');
-      $('#gas-value').textContent = `${t.gasDelta >= 0 ? '+' : ''}${t.gasDelta}`;
-      $('#gas-unit').textContent = 'ADC di atas baseline';
-      updateGauge('gas', { ratio: gasRatio, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
-      $('#gas-foot').textContent = `ADC ${t.gas} · baseline ${t.gasBaseline} · ambang +${t.gasMargin}${online ? '' : ' · data terakhir'}`;
+      paintDial(key,value,limit,max,unit,label);
+      renderTrace(key);
     }
   }
+}
 
-  // Api
-  apiCard.classList.toggle('is-danger', !!t && !!t.flameEnabled && t.adaApi);
-  apiCard.classList.toggle('is-disabled', !!t && !t.flameEnabled);
-  apiCard.classList.toggle('is-stale', !!t && !online);
-  if (!t) {
-    setTag($('#api-badge'), '—');
-    $('#api-value').textContent = '—';
-    $('#api-unit').textContent = 'ADC';
-    $('#api-foot').textContent = 'Menunggu data perangkat.';
-    updateGauge('api', { ratio: 0 });
-  } else {
-    const apiThreshold = clamp((4095 - (t.flameThreshold || 1500)) / 4095, 0, 1);
-    const apiIntensity = clamp((4095 - t.api) / 4095, 0, 1);
-    $('#api-threshold-label').textContent = `Batas ${t.flameThreshold}`;
-    if (!t.flameEnabled) {
-      setTag($('#api-badge'), 'Menunggu sensor');
-      $('#api-value').textContent = '—';
-      $('#api-unit').textContent = 'Plug and play · pasang KY-026';
-      $('#api-foot').textContent = 'Sensor api otomatis terdeteksi saat KY-026 dipasang di GPIO32—tanpa ubah firmware.';
-      updateGauge('api', { ratio: 0, thresholdRatio: apiThreshold, warnFrom: apiThreshold - 0.1 });
-    } else {
-      setTag($('#api-badge'), t.adaApi ? 'Api terdeteksi' : online ? 'Aman' : 'Data lama', t.adaApi ? 'coral' : online ? 'mint' : '');
-      $('#api-value').textContent = String(t.api);
-      $('#api-unit').textContent = `ADC · bahaya < ${t.flameThreshold}`;
-      updateGauge('api', { ratio: apiIntensity, thresholdRatio: apiThreshold, warnFrom: apiThreshold - 0.1 });
-      $('#api-foot').textContent = `ADC ${t.api} · intensitas api ${Math.round(apiIntensity * 100)}% · ambang < ${t.flameThreshold}${online ? '' : ' · data terakhir'}`;
-    }
-  }
+for (const btn of $$('[data-trend]')) {
+  btn.addEventListener('click', () => {
+    chartMetric = btn.dataset.trend;
+    chartRange = '1m';
+    rangeSamples = null;
+    syncChartControls();
+    renderChart();
+    scrollToEl('#chart-card');
+    $('#chart-metric .is-active')?.focus({preventScroll:true});
+  });
 }
 
 /* ---------- Render: chart ---------- */
@@ -3062,9 +3135,7 @@ $('#hero-action-btn').addEventListener('click', () => {
 
 $('#notice-action').addEventListener('click', () => {
   if (!noticeAction) return;
-  if (noticeAction.type === 'mute') sendCommand('mute', 'Matikan buzzer');
-  else if (noticeAction.type === 'unmute') sendCommand('unmute', 'Nyalakan buzzer');
-  else if (noticeAction.type === 'valve_open') sendCommand('valve_open', 'Buka katup');
+  if (noticeAction.type === 'valve_open') sendCommand('valve_open', 'Buka katup');
   else if (noticeAction.type === 'wifi_guide') goWifiGuide();
 });
 
@@ -3210,7 +3281,42 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- Mulai ---------- */
+/* Layout is independent of theme, accent and device configuration. */
+function setLayout(layout, save = true) {
+  const modern = layout !== 'classic';
+  const selected = modern ? 'modern' : 'classic';
+  const hero = $('#hero');
+  const bar = $('#monitor-bar');
+  document.documentElement.dataset.layout = selected;
+  $('#modern-css').disabled = !modern;
+  bar.className = modern ? 'panel-bar' : 'hero-top';
+  if (modern) hero.before(bar);
+  else hero.querySelector('.hero-body').before(bar);
+
+  $$('[data-layout-option]').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.layoutOption === selected)));
+  if (save) {
+    try {
+      localStorage.setItem('lpg.layout', selected);
+    } catch {
+      toast('Mode aktif untuk sesi ini. Penyimpanan browser tidak tersedia.', 'info');
+    }
+  }
+  if (state) renderSensors();
+  requestAnimationFrame(() => {
+    positionDockGlider(true);
+    if (activeTab === 'monitor' && state) renderChart();
+  });
+}
+
+$$('[data-layout-option]').forEach(button =>
+  button.addEventListener('click', () => setLayout(button.dataset.layoutOption)));
+$('#preview-layout').addEventListener('click', () => switchTab('monitor'));
+
 async function boot() {
+  let savedLayout = 'modern';
+  try { savedLayout = localStorage.getItem('lpg.layout'); } catch { /* session only */ }
+  setLayout(savedLayout, false);
   soundEnabled = false;
   try {
     soundEnabled = localStorage.getItem('lpg.sound') === '1';

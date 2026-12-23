@@ -15,6 +15,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <script src="/theme-boot.js"></script>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" id="modern-css" href="/modern.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -59,7 +60,7 @@
   <div id="login-view" class="login" hidden>
     <section class="login-hero">
       <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
-      <div class="login-ghost" aria-hidden="true">SIAGA</div>
+      <div class="night-scene" aria-hidden="true"></div>
       <div class="login-hero-inner">
         <div class="login-top">
           <div class="brand brand-light">
@@ -68,8 +69,8 @@
           </div>
           <button type="button" class="round-btn login-theme" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema"><svg><use href="#i-moon"/></svg></button>
         </div>
-        <p class="hero-kicker">Panel pemantau gas &amp; api</p>
-        <h1 class="login-title">Waspada gas.<br><span>Tenang kendali.</span></h1>
+        <p class="hero-kicker">Sistem pemantauan rumah</p>
+        <div class="classic-only"><h1 class="login-title">Waspada gas.<br><span>Tenang kendali.</span></h1>
         <p class="login-sub">Pantau sensor gas dan api ESP32 dari HP atau laptop. Buzzer bisa dimatikan kapan saja, katup menutup otomatis, dan insiden tersimpan meski buzzer dimatikan.</p>
         <ul class="login-features">
           <li>
@@ -85,19 +86,17 @@
             <span><strong>Atur Wi-Fi dari HP</strong><small>Hotspot LPG-Guard-Setup + sandi dari Serial Monitor.</small></span>
           </li>
         </ul>
-        <div class="login-preview" aria-hidden="true">
-          <span class="preview-ico"><svg><use href="#i-shield"/></svg></span>
-          <span class="preview-text"><strong>Zona aman · LPG Guard berjaga</strong><small>ESP32 · MQ-2 + KY-026 · Buzzer &amp; katup siap</small></span>
-          <span class="preview-pulse"></span>
         </div>
-      </div>
+        <h1 class="login-title modern-only">Pantau gas dan api<br><span>dari mana saja.</span></h1>
+        <p class="login-sub modern-only">Lihat pembacaan sensor, tanggapi alarm, dan periksa riwayat kejadian di rumah Anda.</p>
+        </div>
     </section>
     <section class="login-panel">
       <form id="login-form" class="login-card" novalidate>
         <div class="login-card-head">
-          <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-lock"/></svg></span> Akses panel</span>
+          <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-lock"/></svg></span> LPG Guard</span>
           <h2>Masuk</h2>
-          <p class="login-note">Pilih peran, lalu masukkan kata sandi.</p>
+          <p class="login-note">Pilih peran dan masukkan kata sandi.</p>
         </div>
         <div id="login-demo" class="demo-box" hidden>
           <strong>Mode demo lokal</strong>
@@ -160,19 +159,21 @@
 
         <!-- ============ MONITOR ============ -->
         <section class="page" data-page="monitor">
-          <header class="hero" id="hero" data-state="never">
-            <div class="hero-field" aria-hidden="true"><span></span><span></span><span></span></div>
-            <div class="hero-top">
-              <span class="avatar avatar-brand" aria-hidden="true"><img src="/logo.svg" alt=""></span>
+            <div class="panel-bar" id="monitor-bar">
+              <span class="avatar avatar-brand classic-only" aria-hidden="true"><img src="/logo.svg" alt=""></span>
+              <div class="panel-brand modern-only"><img src="/logo.svg" alt="">LPG <span>Guard</span></div>
               <div class="hero-tools">
                 <span id="conn-pill" class="status-pill"><span class="dot"></span><span id="conn-text">Menghubungkan…</span></span>
                 <button type="button" class="round-btn" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema"><svg><use href="#i-moon"/></svg></button>
                 <button type="button" class="round-btn notif-btn" data-notif-toggle aria-label="Notifikasi" title="Notifikasi"><svg><use href="#i-bell"/></svg><span class="notif-dot" hidden></span></button>
               </div>
             </div>
+          <header class="hero" id="hero" data-state="never">
+            <div class="night-scene" aria-hidden="true"></div>
+            <div class="hero-field classic-only" aria-hidden="true"><span></span><span></span><span></span></div>
             <div class="hero-body">
               <p class="hero-kicker"><span id="hero-eyebrow">Status saat ini</span><span class="dot-sep">·</span><span id="hero-location">Rumah Idaman</span><span class="dot-sep">·</span><span id="hero-updated">menunggu data</span></p>
-              <h1 class="hero-title" id="hero-title">MENUNGGU</h1>
+              <h1 class="hero-title" aria-live="polite" id="hero-title">MENUNGGU</h1>
               <p class="hero-sub" id="hero-desc">Menghubungkan ke panel…</p>
               <div class="hero-pill" id="hero-pill">
                 <span class="hero-pill-ico" id="hero-pill-ico"><svg><use href="#i-clock"/></svg></span>
@@ -222,27 +223,31 @@
                 <article class="card summary-card">
                   <div class="card-head">
                     <div>
-                      <h2 class="card-title-lg" id="summary-title">Kondisi sekarang</h2>
+                      <h2 class="card-title-lg" id="summary-title">Status perangkat</h2>
                       <p class="card-meta"><svg><use href="#i-clock"/></svg><span id="summary-sub">Menunggu data perangkat</span></p>
                     </div>
                   </div>
                   <div class="mini-tiles">
                     <div class="mini-tile" id="tile-buzzer" data-tone="neutral">
+                      <svg class="tile-icon modern-only" aria-hidden="true"><use href="#i-bell"/></svg>
                       <span class="val" id="tile-buzzer-val">—</span>
                       <span class="lbl">Buzzer</span>
                       <span class="sub" id="tile-buzzer-sub">Menunggu data</span>
                     </div>
                     <div class="mini-tile" id="tile-valve" data-tone="neutral">
+                      <svg class="tile-icon modern-only" aria-hidden="true"><use href="#i-valve"/></svg>
                       <span class="val" id="tile-valve-val">—</span>
                       <span class="lbl">Katup gas</span>
                       <span class="sub" id="tile-valve-sub">Menunggu data</span>
                     </div>
                     <div class="mini-tile" id="tile-gas" data-tone="neutral">
+                      <svg class="tile-icon modern-only" aria-hidden="true"><use href="#i-gas"/></svg>
                       <span class="val" id="tile-gas-val">—</span>
                       <span class="lbl">Gas · Δ ADC</span>
                       <span class="sub" id="tile-gas-sub">Belum ada data</span>
                     </div>
                     <div class="mini-tile" id="tile-api" data-tone="neutral">
+                      <svg class="tile-icon modern-only" aria-hidden="true"><use href="#i-flame"/></svg>
                       <span class="val" id="tile-api-val">—</span>
                       <span class="lbl">Api · ADC</span>
                       <span class="sub" id="tile-api-sub">Belum ada data</span>
@@ -272,7 +277,7 @@
                       <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-gas"/></svg></span> Gas · MQ-2</span>
                       <span class="tag" id="gas-badge">—</span>
                     </div>
-                    <div class="gauge-stage">
+                    <div class="classic-only"><div class="gauge-stage">
                       <svg class="gauge" id="gas-gauge" viewBox="0 0 280 176" role="img" aria-label="Speedometer kadar gas">
                         <defs>
                           <radialGradient id="gas-plate" cx="50%" cy="62%" r="58%">
@@ -304,7 +309,32 @@
                       </div>
                     </div>
                     <div class="gauge-legend"><span>0</span><span id="gas-threshold-label">Ambang</span><span id="gas-max-label">—</span></div>
-                    <p class="sensor-foot" id="gas-foot">Menunggu data perangkat.</p>
+                    </div>
+                    <div class="dial-stage modern-only">
+                      <svg id="gas-dial" class="dial idle" viewBox="0 0 280 209" role="img" aria-label="Meter gas">
+                        <defs>
+                          <linearGradient id="gas-sweep" x1="0%" y1="100%" x2="95%" y2="55%">
+                            <stop stop-color="#2293f5"/><stop offset="1" stop-color="#5bf4c8"/>
+                          </linearGradient>
+                        </defs>
+                        <path class="dial-normal"/><path class="dial-zone"/>
+                        <path class="dial-track"/>
+                        <path class="dial-fill" stroke="url(#gas-sweep)" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100"/>
+                        <path class="dial-minor"/><path class="dial-major"/>
+                        <g class="dial-limit"><path d="M140 5v31"/><path d="M135 6h10l-5 7z"/></g>
+                        <g class="dial-pointer"><circle cx="140" cy="25" r="8"/><path d="M134 40h12l-6 13Z"/></g>
+                        <text class="dial-value" x="140" y="137">–</text>
+                        <text class="dial-unit" x="140" y="161">ADC</text>
+                        <text class="dial-min" x="34" y="204"></text>
+                        <text class="dial-max" x="246" y="204"></text>
+                        <text class="dial-caption" x="140" y="204"></text>
+                      </svg>
+                    </div>
+                    <p class="dial-detail sensor-foot" id="gas-foot">Menunggu data perangkat</p>
+                    <button type="button" class="dial-trend modern-only" data-trend="gas" aria-label="Lihat grafik gas satu menit terakhir">
+                      <svg viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path id="gas-trace"/></svg>
+                      <span>Tren 1 mnt</span><svg aria-hidden="true"><use href="#i-chevron-right"/></svg>
+                    </button>
                   </article>
 
                   <article class="card sensor-card gauge-card" id="api-card">
@@ -312,7 +342,7 @@
                       <span class="eyebrow"><span class="eyebrow-ico tone-coral"><svg><use href="#i-flame"/></svg></span> Api · KY-026</span>
                       <span class="tag" id="api-badge">—</span>
                     </div>
-                    <div class="gauge-stage">
+                    <div class="classic-only"><div class="gauge-stage">
                       <svg class="gauge" id="api-gauge" viewBox="0 0 280 176" role="img" aria-label="Speedometer intensitas api">
                         <defs>
                           <radialGradient id="api-plate" cx="50%" cy="62%" r="58%">
@@ -344,7 +374,32 @@
                       </div>
                     </div>
                     <div class="gauge-legend"><span>Aman</span><span id="api-threshold-label">Batas</span><span>Api</span></div>
-                    <p class="sensor-foot" id="api-foot">Menunggu data perangkat.</p>
+                    </div>
+                    <div class="dial-stage modern-only">
+                      <svg id="api-dial" class="dial idle" viewBox="0 0 280 209" role="img" aria-label="Meter api">
+                        <defs>
+                          <linearGradient id="api-sweep" x1="0%" y1="100%" x2="95%" y2="55%">
+                            <stop stop-color="#ffb943"/><stop offset="1" stop-color="#ff7056"/>
+                          </linearGradient>
+                        </defs>
+                        <path class="dial-normal"/><path class="dial-zone"/>
+                        <path class="dial-track"/>
+                        <path class="dial-fill" stroke="url(#api-sweep)" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100"/>
+                        <path class="dial-minor"/><path class="dial-major"/>
+                        <g class="dial-limit"><path d="M140 5v31"/><path d="M135 6h10l-5 7z"/></g>
+                        <g class="dial-pointer"><circle cx="140" cy="25" r="8"/><path d="M134 40h12l-6 13Z"/></g>
+                        <text class="dial-value" x="140" y="137">–</text>
+                        <text class="dial-unit" x="140" y="161">ADC</text>
+                        <text class="dial-min" x="34" y="204"></text>
+                        <text class="dial-max" x="246" y="204"></text>
+                        <text class="dial-caption" x="140" y="204"></text>
+                      </svg>
+                    </div>
+                    <p class="dial-detail sensor-foot" id="api-foot">Menunggu data perangkat</p>
+                    <button type="button" class="dial-trend modern-only" data-trend="api" aria-label="Lihat grafik api satu menit terakhir">
+                      <svg viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path id="api-trace"/></svg>
+                      <span>Tren 1 mnt</span><svg aria-hidden="true"><use href="#i-chevron-right"/></svg>
+                    </button>
                   </article>
                 </div>
 
@@ -352,7 +407,7 @@
                   <div class="card-head chart-head">
                     <div>
                       <span class="eyebrow"><span class="eyebrow-ico tone-sky"><svg><use href="#i-activity"/></svg></span> Grafik sinyal</span>
-                      <h2 class="card-title">Riwayat pembacaan sensor</h2>
+                      <h2 class="card-title">Tren sensor</h2>
                     </div>
                     <div class="chart-controls">
                       <div class="control-block">
@@ -425,7 +480,7 @@
                     </div>
                     <span class="tag tag-amber">Simulasi</span>
                   </div>
-                  <p class="card-text">Suntikkan pemicu untuk mencoba alur alarm, matikan buzzer, dan pemulihan otomatis.</p>
+                  <p class="card-text">Uji tampilan tanpa mengaktifkan perangkat fisik. Respons demo dapat berbeda dari firmware.</p>
                   <div class="switch-row">
                     <div><strong>Gas bocor</strong><small id="demo-gas-text">Mati</small></div>
                     <button type="button" class="switch" id="demo-gas" aria-pressed="false" aria-label="Skenario gas bocor"></button>
@@ -480,7 +535,7 @@
             </div>
             <div class="subhero-body">
               <p class="hero-kicker">Catatan aktivitas</p>
-              <h1 class="subhero-title">RIWAYAT</h1>
+              <h1 class="subhero-title">Riwayat</h1>
               <p class="hero-sub">Semua kejadian dan insiden tercatat otomatis di sini.</p>
             </div>
           </header>
@@ -542,7 +597,7 @@
             </div>
             <div class="subhero-body">
               <p class="hero-kicker">Status &amp; pengaturan</p>
-              <h1 class="subhero-title">PERANGKAT</h1>
+              <h1 class="subhero-title">Perangkat</h1>
               <p class="hero-sub">Info ESP32, sensor, Wi-Fi, dan kontrol pengujian.</p>
             </div>
           </header>
@@ -681,7 +736,7 @@
             </div>
             <div class="subhero-body">
               <p class="hero-kicker">Pengaturan &amp; panduan</p>
-              <h1 class="subhero-title">INFO</h1>
+              <h1 class="subhero-title">Info</h1>
               <p class="hero-sub">Tampilan, suara, akun, ekspor data, dan panduan alat.</p>
             </div>
           </header>
@@ -704,10 +759,25 @@
                   <div class="card-head">
                     <div>
                       <span class="eyebrow"><span class="eyebrow-ico tone-blue"><svg><use href="#i-sun"/></svg></span> Tampilan</span>
-                      <h2 class="card-title">Tema panel</h2>
+                      <h2 class="card-title">Mode dan tema</h2>
                     </div>
                   </div>
                   <p class="card-text">Berlaku di perangkat ini saja.</p>
+                  <fieldset class="layout-choice">
+                    <legend>Mode tampilan</legend>
+                    <div class="layout-options">
+                      <button type="button" data-layout-option="classic" aria-pressed="false">
+                        <span class="layout-thumbnail" aria-hidden="true"><i></i><i></i></span>
+                        <strong>Klasik</strong><small>Meter jarum</small>
+                      </button>
+                      <button type="button" data-layout-option="modern" aria-pressed="false">
+                        <span class="layout-thumbnail" aria-hidden="true"><i></i><i></i></span>
+                        <strong>Modern</strong><small>Meter digital &amp; tren</small>
+                      </button>
+                    </div>
+                    <button type="button" class="view-layout link-accent" id="preview-layout">Lihat di Monitor <svg><use href="#i-arrow-right"/></svg></button>
+                  </fieldset>
+                  <span class="control-label">Tema panel</span>
                   <div class="theme-options">
                     <button type="button" class="theme-option" data-set-theme="night"><span class="theme-option-ico tone-mint"><svg><use href="#i-moon"/></svg></span><span><strong>Gelap</strong><small>Nyaman di ruangan redup</small></span></button>
                     <button type="button" class="theme-option" data-set-theme="day"><span class="theme-option-ico tone-amber"><svg><use href="#i-sun"/></svg></span><span><strong>Terang</strong><small>Cerah di siang hari</small></span></button>
@@ -838,11 +908,11 @@
     <!-- Mobile dock -->
     <nav class="dock" id="dock" aria-label="Navigasi bawah">
       <span class="dock-glider" id="dock-glider" aria-hidden="true"></span>
-      <button type="button" class="dock-item is-active" data-tab="monitor" aria-label="Monitor" title="Monitor"><svg><use href="#i-home"/></svg></button>
-      <button type="button" class="dock-item" data-tab="riwayat" aria-label="Riwayat" title="Riwayat"><svg><use href="#i-history"/></svg></button>
+      <button type="button" class="dock-item is-active" data-tab="monitor" aria-label="Monitor" title="Monitor"><svg><use href="#i-home"/></svg><span>Monitor</span></button>
+      <button type="button" class="dock-item" data-tab="riwayat" aria-label="Riwayat" title="Riwayat"><svg><use href="#i-history"/></svg><span>Riwayat</span></button>
       <button type="button" class="dock-fab" data-fab aria-label="Kontrol cepat" title="Kontrol cepat"><svg><use href="#i-plus"/></svg></button>
-      <button type="button" class="dock-item" data-tab="perangkat" aria-label="Perangkat" title="Perangkat"><svg><use href="#i-chip"/></svg></button>
-      <button type="button" class="dock-item" data-tab="info" aria-label="Info" title="Info"><svg><use href="#i-user"/></svg></button>
+      <button type="button" class="dock-item" data-tab="perangkat" aria-label="Perangkat" title="Perangkat"><svg><use href="#i-chip"/></svg><span>Perangkat</span></button>
+      <button type="button" class="dock-item" data-tab="info" aria-label="Info" title="Info"><svg><use href="#i-user"/></svg><span>Info</span></button>
     </nav>
   </div>
 

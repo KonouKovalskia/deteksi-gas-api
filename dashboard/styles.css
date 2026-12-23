@@ -5478,3 +5478,47 @@ svg {
     justify-content: center;
   }
 }
+
+/* Layout presets are separate from the colour and day/night preferences. */
+:root[data-layout="classic"] :is(.modern-only,.night-scene,.dock-item span),
+:root[data-layout="modern"] .classic-only { display:none; }
+.layout-choice { margin:22px 0 18px; padding:0; border:0; min-width:0; }
+.layout-choice legend { font-size:14px; font-weight:750; color:var(--ink); padding:0 0 10px; }
+.layout-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.layout-options button {
+  position:relative; display:grid; align-content:start; gap:5px;
+  padding:8px 8px 12px; text-align:left; background:var(--surface-hover);
+  color:var(--ink); border:1px solid var(--line-strong); border-radius:16px;
+  cursor:pointer; transition:border-color .2s,background .2s;
+}
+.layout-options button:is(:hover,[aria-pressed="true"]) { border-color:var(--accent); }
+.layout-options button[aria-pressed="true"] {
+  background:color-mix(in srgb,var(--accent) 9%,var(--surface));
+  box-shadow:inset 0 0 0 1px var(--accent);
+}
+.layout-options button[aria-pressed="true"]::after {
+  content:"✓";position:absolute;right:12px;top:12px;display:grid;place-items:center;
+  width:21px;height:21px;border-radius:50%;background:var(--accent);color:var(--on-accent);
+  font:800 14px/1 var(--font-sans);
+}
+.layout-options strong,.layout-options small {padding:0 4px;line-height:1.4;}
+.layout-options strong {font-size:14px;}
+.layout-options small {font-size:12px;color:var(--muted);}
+.layout-thumbnail {
+  display:flex;justify-content:center;align-items:end;gap:9%;
+  position:relative; background:#0c1722; border-radius:10px;padding:6px;height:82px;margin-bottom:4px;
+}
+.layout-thumbnail::before {
+  content:"";position:absolute;inset:0 0 46% 0;border-radius:10px 10px 2px 2px;
+  background:linear-gradient(90deg,#103946,transparent),url('/rumah.svg') center 58%/cover;
+}
+[data-layout-option="classic"] .layout-thumbnail::before {
+  background:radial-gradient(ellipse at 55% 90%,#8db8d4,#22578a 50%,#14293c);
+}
+.layout-thumbnail i {width:31px;height:16px;position:relative;border-radius:32px 32px 0 0;border:4px solid #6ee7d3;border-bottom:none;margin-bottom:3px}
+.layout-thumbnail i+i {border-color:#ffaf69}
+.layout-thumbnail i::after { content:"";position:absolute;bottom:0;left:50%;width:8px;height:5px;background:white;transform:translateX(-50%);border-radius:2px; }
+[data-layout-option="classic"] .layout-thumbnail i {border-width:2px;border-bottom:none}
+[data-layout-option="classic"] .layout-thumbnail i::after {width:2px;height:13px;transform-origin:bottom;transform:rotate(-33deg)}
+.layout-choice .view-layout { margin-top:8px; min-height:34px; font-size:13px; }
+.layout-choice .view-layout svg {width:16px;height:16px}
