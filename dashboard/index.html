@@ -777,6 +777,18 @@
                     </div>
                     <button type="button" class="view-layout link-accent" id="preview-layout">Lihat di Monitor <svg><use href="#i-arrow-right"/></svg></button>
                   </fieldset>
+                  <div id="scene-settings">
+                    <span class="control-label">Suasana rumah</span>
+                    <div class="scenes">
+                      <button type="button" data-scene-choice="malam" aria-pressed="true"><i></i>Malam</button>
+                      <button type="button" data-scene-choice="fajar" aria-pressed="false"><i></i>Fajar</button>
+                      <button type="button" data-scene-choice="senja" aria-pressed="false"><i></i>Senja</button>
+                    </div>
+                  </div>
+                  <div class="switch-row calm-setting">
+                    <div><strong>Minim animasi</strong><small>Suara dan peringatan tetap mengikuti pengaturan alarm.</small></div>
+                    <button class="switch" id="calm-toggle" type="button" aria-pressed="false" aria-label="Minim animasi"></button>
+                  </div>
                   <span class="control-label">Tema panel</span>
                   <div class="theme-options">
                     <button type="button" class="theme-option" data-set-theme="night"><span class="theme-option-ico tone-mint"><svg><use href="#i-moon"/></svg></span><span><strong>Gelap</strong><small>Nyaman di ruangan redup</small></span></button>
@@ -829,17 +841,23 @@
                   <div class="card-head">
                     <div>
                       <span class="eyebrow"><span class="eyebrow-ico tone-coral"><svg><use href="#i-bell"/></svg></span> Notifikasi HP</span>
-                      <h2 class="card-title">Pemberitahuan Android &amp; iPhone</h2>
+                      <h2 class="card-title">Notifikasi perangkat ini</h2>
                     </div>
                     <span class="tag" id="push-badge">Memeriksa…</span>
                   </div>
-                  <p class="card-text">Terima notifikasi saat bahaya, buzzer dimatikan, atau katup berubah—walau dashboard sedang ditutup.</p>
+                  <div class="push-checks">
+                    <span id="push-browser">Browser</span>
+                    <span id="push-permission">Izin</span>
+                    <span id="push-sync">Server</span>
+                  </div>
+                  <p class="control-note" id="push-note" aria-live="polite">Memeriksa dukungan notifikasi.</p>
                   <div class="push-actions">
-                    <button type="button" class="btn btn-accent btn-sm" id="push-enable-btn"><svg><use href="#i-bell"/></svg><span>Aktifkan di HP ini</span></button>
-                    <button type="button" class="btn btn-ghost btn-sm" id="push-test-btn" disabled><svg><use href="#i-zap"/></svg><span>Kirim notif uji</span></button>
+                    <button type="button" class="btn btn-accent btn-sm" id="push-enable-btn" disabled><svg><use href="#i-bell"/></svg><span>Aktifkan di HP ini</span></button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="push-test-btn" disabled><svg><use href="#i-zap"/></svg><span>Kirim uji ke sini</span></button>
                     <button type="button" class="btn btn-ghost btn-sm" id="push-disable-btn" disabled><span>Matikan</span></button>
                   </div>
-                  <p class="control-note" id="push-note">Memeriksa dukungan notifikasi…</p>
+                  <div class="push-summary"><span id="push-count"></span><button type="button" class="link-accent" id="push-check-btn">Periksa lagi</button></div>
+                  <p id="push-result" role="status"></p>
                 </article>
 
                 <article class="card export-card">

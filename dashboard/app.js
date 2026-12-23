@@ -561,8 +561,10 @@ async function registerGuardWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return null;
   try {
     const reg = await navigator.serviceWorker.register('/sw.js');
-    await navigator.serviceWorker.ready;
-    return reg;
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise(resolve => setTimeout(() => resolve(null), 10000)),
+    ]);
   } catch {
     return null;
   }
@@ -593,209 +595,151 @@ function subscriptionMatchesKey(sub, publicKey) {
   }
 }
 
-// Sinkron ulang langganan ke server (server Render bisa restart / ganti kunci VAPID).
-async function syncPushSubscription() {
-  if (!pushSupported() || !window.isSecureContext || Notification.permission !== 'granted') return;
-  try {
-    const info = await api('/api/push/key');
-    if (!info?.enabled) return;
-    let reg = await navigator.serviceWorker.getRegistration('/');
-    if (!reg) {
-      reg = await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
-    }
-    let sub = await reg.pushManager.getSubscription();
-    let changed = false;
-    if (sub && !subscriptionMatchesKey(sub, info.publicKey)) {
-      await sub.unsubscribe().catch(() => {});
-      sub = null;
-      changed = true;
-    }
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(info.publicKey),
-      });
-      changed = true;
-    }
-    if (changed || info.mine === 0) {
-      await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
-    }
-  } catch {
-    // dicoba lagi saat halaman Info dibuka
-  }
+let pushCheck = 0;
+function pushStep(id, label, ok) {
+  const el = $('#push-' + id);
+  el.textContent = label;
+  el.dataset.ok = String(Boolean(ok));
 }
 
+async function readSubscription() {
+  const reg = await navigator.serviceWorker.getRegistration('/');
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+// Synchronize only subscriptions already granted by this browser. A user action
+// is required to enable a phone or replace a subscription after a key change.
 async function refreshPushUI() {
-  const badge = $('#push-badge');
-  if (!badge || !session) return;
-  const supported = pushSupported();
-  const secure = window.isSecureContext;
+  if (!session || pushUiBusy) return;
+  const check = ++pushCheck;
   const ios = isIOSDevice();
-  const standalone = isStandaloneMode();
-  let info = null;
+  const install = ios && !isStandaloneMode();
+  const supported = pushSupported() && window.isSecureContext;
+  const permission = supported ? Notification.permission : 'unsupported';
+  let info = null, sub = null, synced = false, syncError = false;
   try {
     info = await api('/api/push/key');
+    if (supported && !install) sub = await readSubscription();
+    if (check !== pushCheck || !session || pushUiBusy) return;
+    if (sub && info?.enabled && permission === 'granted' && subscriptionMatchesKey(sub,info.publicKey)) {
+      const ack = await api('/api/push/subscribe', {method:'POST',body:{subscription:sub.toJSON()}});
+      synced = Boolean(ack.ok);
+      info.mine = ack.mine;
+      info.persistence = ack.persistence || info.persistence;
+    }
   } catch {
-    info = null;
+    syncError = true;
   }
-  let sub = null;
-  if (supported && secure) {
-    try {
-      const reg = await navigator.serviceWorker.getRegistration('/');
-      sub = reg ? await reg.pushManager.getSubscription() : null;
-    } catch {
-      sub = null;
-    }
-  }
-  if (sub && info?.enabled && Notification.permission === 'granted') {
-    try {
-      let needsSync = false;
-      if (!subscriptionMatchesKey(sub, info.publicKey)) {
-        const reg = await navigator.serviceWorker.getRegistration('/');
-        await sub.unsubscribe().catch(() => {});
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(info.publicKey),
-        });
-        needsSync = true;
-      }
-      if (needsSync || info.mine === 0) {
-        await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
-        info = await api('/api/push/key');
-      }
-    } catch {
-      // status lokal tetap ditampilkan; sinkron dicoba lagi nanti
-    }
-  }
-  const permission = supported ? Notification.permission : 'unsupported';
-  let text = 'Belum aktif';
-  let tone = '';
-  let note = '';
-  let canEnable = false;
-  if (!secure) {
+  if (check !== pushCheck || !session || pushUiBusy) return;
+  let text = 'Belum aktif', tone = 'amber', note = '', canEnable = false;
+  if (!window.isSecureContext) {
     text = 'Butuh HTTPS';
-    tone = 'amber';
-    note = 'Notifikasi HP hanya aktif lewat HTTPS (dashboard Render) atau localhost.';
+    note = 'Buka alamat HTTPS LPG Guard agar browser dapat menerima notifikasi.';
+  } else if (install) {
+    text = 'Buka dari ikon';
+    note = 'Sudah dipasang? Tutup tab Safari dan buka ikon LPG Guard di Layar Utama. Jika belum, di Safari pilih Bagikan → Tambah ke Layar Utama. Perlu iOS atau iPadOS 16.4 ke atas.';
   } else if (!supported) {
     text = 'Tidak didukung';
-    note = 'Browser ini belum mendukung Web Push. Gunakan Chrome (Android) atau Safari iOS 16.4+ lalu pasang ke Layar Utama.';
-  } else if (ios && !standalone) {
-    text = 'Pasang ke Layar Utama';
-    tone = 'amber';
-    note = 'Di iPhone/iPad: buka dashboard lewat Safari → tombol Bagikan → Tambah ke Layar Utama. Buka ikon LPG Guard dari Layar Utama, lalu aktifkan notifikasi di sini.';
+    note = 'Gunakan Chrome di Android atau aplikasi web di Layar Utama iPhone. Hindari browser bawaan aplikasi chat.';
   } else if (permission === 'denied') {
-    text = 'Izin diblokir';
-    tone = 'coral';
-    note = 'Izin notifikasi diblokir. Buka pengaturan situs di browser → Notifikasi → Izinkan, lalu muat ulang halaman.';
-  } else if (sub && info?.enabled) {
-    text = 'Aktif di perangkat ini';
-    tone = 'mint';
-    note = `Notifikasi aktif untuk akun ${session.name}. Anda akan mendapat pemberitahuan saat bahaya atau ada perubahan penting.`;
+    text = 'Izin diblokir'; tone = 'coral';
+    note = ios ? 'Buka Pengaturan → Notifikasi → LPG Guard, lalu izinkan pemberitahuan. Buka kembali aplikasi.'
+      : 'Izinkan notifikasi untuk situs ini dari pengaturan situs Chrome. Periksa juga izin notifikasi Chrome di pengaturan perangkat.';
   } else if (!info?.enabled) {
     text = 'Server belum siap';
-    tone = 'coral';
-    note = 'Server belum mengonfigurasi kunci push. Coba muat ulang beberapa saat lagi.';
+    note = 'Status server belum terbaca. Periksa koneksi lalu tekan Periksa lagi.';
+  } else if (synced) {
+    text = 'Terdaftar'; tone = 'mint';
+    note = 'Langganan browser ini terkonfirmasi. Kirim uji untuk memastikan notifikasi muncul di layar. Jika tidak muncul, periksa izin sistem dan mode Fokus atau Jangan Ganggu.';
   } else {
     canEnable = true;
-    text = permission === 'granted' ? 'Siap diaktifkan' : 'Belum aktif';
-    tone = permission === 'granted' ? 'amber' : '';
-    note = 'Android (Chrome): tekan “Aktifkan di HP ini”. iPhone: buka lewat Safari → Bagikan → Tambah ke Layar Utama, buka dari ikonnya, lalu aktifkan di sini.';
+    text = syncError || sub ? 'Perlu disambungkan' : 'Belum aktif';
+    note = 'Tekan Aktifkan di HP ini, lalu pilih Izinkan. Lakukan sekali di setiap perangkat yang perlu menerima alarm.';
   }
-  setTag(badge, text, tone);
+  if (synced && info.persistence !== 'postgres' && !state?.demo) {
+    note += ' Penyimpanan server belum persisten. Buka aplikasi lagi setelah server dimulai ulang.';
+    tone = 'amber';
+  }
+  const known = Number.isInteger(info?.mine) ? info.mine : '–';
+  setTag($('#push-badge'),text,tone);
   $('#push-note').textContent = note;
-  const enableBtn = $('#push-enable-btn');
-  const testBtn = $('#push-test-btn');
-  const disableBtn = $('#push-disable-btn');
-  if (enableBtn) enableBtn.disabled = !(canEnable && info?.enabled && !pushUiBusy);
-  if (testBtn) testBtn.disabled = !(sub && info?.enabled && !pushUiBusy);
-  if (disableBtn) disableBtn.disabled = !(sub || (info?.mine > 0)) || pushUiBusy;
+  pushStep('browser', install ? 'Pasang aplikasi' : supported ? 'Browser siap' : 'Cek browser',supported && !install);
+  pushStep('permission',permission === 'granted' ? 'Izin diberikan' : permission === 'denied' ? 'Izin ditolak' : 'Butuh izin',permission === 'granted');
+  pushStep('sync',synced ? 'Tersambung' : 'Belum sinkron',synced);
+  $('#push-count').textContent = 'Langganan akun: ' + known;
+  $('#push-enable-btn').disabled = !canEnable;
+  $('#push-test-btn').disabled = !synced || !info?.deviceTest;
+  $('#push-disable-btn').disabled = !sub;
 }
 
-async function enablePush() {
+async function syncPushSubscription() {
+  if (pushSupported() && Notification.permission === 'granted') await refreshPushUI();
+}
+
+async function pushAction(action) {
   if (pushUiBusy) return;
-  if (!window.isSecureContext) {
-    toast('Notifikasi HP butuh HTTPS (buka dashboard Render).', 'error');
-    return;
-  }
-  if (!pushSupported()) {
-    toast('Browser ini belum mendukung notifikasi push.', 'error');
-    return;
-  }
-  if (isIOSDevice() && !isStandaloneMode()) {
-    toast('Di iPhone/iPad: pasang dulu lewat Safari → Bagikan → Tambah ke Layar Utama, lalu buka dari ikonnya.', 'info', 7500);
-    return;
-  }
   pushUiBusy = true;
-  const enableBtn = $('#push-enable-btn');
-  if (enableBtn) enableBtn.disabled = true;
+  pushCheck++;
+  $$('#push-card button').forEach(btn => { btn.disabled = true; });
+  const result = $('#push-result');
+  result.textContent = 'Memeriksa perangkat…';
   try {
+    result.textContent = await action();
+  } catch (err) {
+    result.textContent = err.message || 'Gagal. Periksa koneksi lalu coba lagi.';
+  } finally {
+    pushUiBusy = false;
+    $('#push-check-btn').disabled = false;
+    await refreshPushUI();
+  }
+}
+
+function enablePush() {
+  return pushAction(async () => {
     const permission = await Notification.requestPermission();
-    if (permission !== 'granted') {
-      toast('Izin notifikasi tidak diberikan.', 'error');
-      return;
-    }
-    const reg = await registerGuardWorker();
-    if (!reg) throw new Error('Service worker gagal didaftarkan.');
-    const info = await api('/api/push/key');
-    if (!info.enabled) throw new Error('Server belum siap untuk notifikasi push.');
+    if (permission !== 'granted') throw new Error('Izin belum diberikan.');
+    const [reg,info] = await Promise.all([registerGuardWorker(),api('/api/push/key')]);
+    if (!reg || !info.enabled) throw new Error('Layanan belum siap. Muat ulang aplikasi.');
     let sub = await reg.pushManager.getSubscription();
-    if (sub && !subscriptionMatchesKey(sub, info.publicKey)) {
-      await sub.unsubscribe().catch(() => {});
+    if (sub && !subscriptionMatchesKey(sub,info.publicKey)) {
+      await sub.unsubscribe();
       sub = null;
     }
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(info.publicKey),
-      });
-    }
-    await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
-    toast('Notifikasi HP aktif di perangkat ini.', 'success');
-  } catch (err) {
-    toast(err.message || 'Gagal mengaktifkan notifikasi.', 'error');
-  } finally {
-    pushUiBusy = false;
-    await refreshPushUI();
-  }
+    if (!sub) sub = await reg.pushManager.subscribe({
+      userVisibleOnly:true, applicationServerKey:urlBase64ToUint8Array(info.publicKey)
+    });
+    await api('/api/push/subscribe',{method:'POST',body:{subscription:sub.toJSON()}});
+    return 'Terdaftar. Coba tombol Kirim uji ke sini.';
+  });
 }
 
-async function disablePush() {
-  if (pushUiBusy) return;
-  pushUiBusy = true;
-  try {
-    const reg = await navigator.serviceWorker.getRegistration('/');
-    const sub = reg ? await reg.pushManager.getSubscription() : null;
+function disablePush() {
+  return pushAction(async () => {
+    const sub = await readSubscription();
     if (sub) {
-      try {
-        await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } });
-      } catch {
-        // tetap lanjut unsubscribe lokal
-      }
-      await sub.unsubscribe().catch(() => {});
+      await api('/api/push/unsubscribe',{method:'POST',body:{endpoint:sub.endpoint}});
+      await sub.unsubscribe();
     }
-    toast('Notifikasi dimatikan di perangkat ini.', 'info');
-  } catch (err) {
-    toast(err.message || 'Gagal mematikan notifikasi.', 'error');
-  } finally {
-    pushUiBusy = false;
-    await refreshPushUI();
-  }
+    return 'Notifikasi dimatikan di perangkat ini.';
+  });
 }
 
-async function testPush() {
-  if (pushUiBusy) return;
-  pushUiBusy = true;
-  try {
-    const res = await api('/api/push/test', { method: 'POST' });
-    toast(`Notifikasi uji dikirim ke ${res.sent} perangkat.`, 'success');
-  } catch (err) {
-    toast(err.message, 'error');
-  } finally {
-    pushUiBusy = false;
-    await refreshPushUI();
-  }
+function testPush() {
+  return pushAction(async () => {
+    const sub = await readSubscription();
+    if (!sub) throw new Error('Aktifkan notifikasi di perangkat ini dahulu.');
+    await api('/api/push/test',{method:'POST',body:{endpoint:sub.endpoint}});
+    return 'Layanan push menerima uji. Pastikan pesan [UJI] muncul di perangkat ini.';
+  });
 }
+
+$('#push-check-btn').addEventListener('click', () => {
+  $('#push-result').textContent = '';
+  refreshPushUI();
+});
+window.addEventListener('focus', () => {
+  if (session && activeTab === 'info') refreshPushUI();
+});
 
 /* ---------- API ---------- */
 async function api(path, options = {}) {
@@ -2620,7 +2564,7 @@ function goWifiGuide() {
 
 function scrollToEl(selector) {
   const el = $(selector);
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (el) el.scrollIntoView({ behavior: reduceMotion.matches || document.documentElement.classList.contains('calm') ? 'instant' : 'smooth', block: 'start' });
 }
 
 /* ---------- Sheet ---------- */
@@ -2760,6 +2704,7 @@ function renderSheet() {
   } else if (sheetKind === 'notifications') {
     const events = (state?.events || []).slice(0, 14);
     html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Notifikasi</h2><p class="sheet-sub">Update terbaru dari rumah &amp; perangkat.</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
+    html += '<button type="button" class="btn btn-ghost btn-block" data-sheet-action="push-settings">Atur notifikasi HP</button>';
     if (!events.length) {
       html += `<div class="empty-state"><span class="eyebrow-ico tone-sky"><svg><use href="#i-bell"/></svg></span><strong>Belum ada notifikasi</strong><span>Kejadian penting seperti alarm, buzzer dimatikan, dan perubahan katup akan muncul di sini.</span></div>`;
     } else {
@@ -2812,7 +2757,14 @@ function handleSheetClick(event) {
   const btn = event.target.closest('[data-sheet-action]');
   if (!btn) return;
   const action = btn.dataset.sheetAction;
-  if (action === 'cmd') {
+  if (action === 'push-settings') {
+    closeSheet();
+    switchTab('info');
+    const card = $('#push-card');
+    card.tabIndex = -1;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ behavior:'instant', block:'start' });
+  } else if (action === 'cmd') {
     const cmd = btn.dataset.cmd;
     const label = btn.dataset.label || CMD_LABELS[cmd] || cmd;
     closeSheet();
@@ -3288,6 +3240,7 @@ function setLayout(layout, save = true) {
   const hero = $('#hero');
   const bar = $('#monitor-bar');
   document.documentElement.dataset.layout = selected;
+  $('#scene-settings').hidden = !modern;
   $('#modern-css').disabled = !modern;
   bar.className = modern ? 'panel-bar' : 'hero-top';
   if (modern) hero.before(bar);
@@ -3313,7 +3266,33 @@ $$('[data-layout-option]').forEach(button =>
   button.addEventListener('click', () => setLayout(button.dataset.layoutOption)));
 $('#preview-layout').addEventListener('click', () => switchTab('monitor'));
 
+function setScene(name, persist = true) {
+  const scene = ['malam','fajar','senja'].includes(name) ? name : 'malam';
+  document.documentElement.dataset.scene = scene;
+  $$('[data-scene-choice]').forEach(btn =>
+    btn.setAttribute('aria-pressed',String(btn.dataset.sceneChoice === scene)));
+  if (persist) {
+    try { localStorage.setItem('lpg.scene',scene); } catch { /* session only */ }
+  }
+}
+$$('[data-scene-choice]').forEach(btn =>
+  btn.addEventListener('click', () => setScene(btn.dataset.sceneChoice)));
+
+function setCalm(on) {
+  document.documentElement.classList.toggle('calm',on);
+  $('#calm-toggle').setAttribute('aria-pressed',String(on));
+}
+$('#calm-toggle').addEventListener('click', () => {
+  const on = !document.documentElement.classList.contains('calm');
+  setCalm(on);
+  try { localStorage.setItem('lpg.calm', on ? '1' : '0'); } catch { /* session only */ }
+});
+
 async function boot() {
+  try {
+    setScene(localStorage.getItem('lpg.scene'), false);
+    setCalm(localStorage.getItem('lpg.calm') === '1');
+  } catch { setScene('malam', false); }
   let savedLayout = 'modern';
   try { savedLayout = localStorage.getItem('lpg.layout'); } catch { /* session only */ }
   setLayout(savedLayout, false);

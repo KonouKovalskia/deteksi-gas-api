@@ -5522,3 +5522,27 @@ svg {
 [data-layout-option="classic"] .layout-thumbnail i::after {width:2px;height:13px;transform-origin:bottom;transform:rotate(-33deg)}
 .layout-choice .view-layout { margin-top:8px; min-height:34px; font-size:13px; }
 .layout-choice .view-layout svg {width:16px;height:16px}
+
+.scenes {display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 16px}
+.scenes button {padding:6px 6px 9px;color:var(--ink);font:700 12px var(--font-sans);background:var(--surface-hover);border-radius:13px;border:1px solid var(--line-strong);cursor:pointer}
+.scenes button[aria-pressed="true"] {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+.scenes i {display:block;background:url('/rumah.svg') 66% center/cover;height:52px;border-radius:8px;margin-bottom:7px}
+:root[data-scene="fajar"] :is(#hero[data-state="safe"],.login-hero) .night-scene, [data-scene-choice="fajar"] i {filter:hue-rotate(-47deg) saturate(.8) brightness(1.35)}
+:root[data-scene="senja"] :is(#hero[data-state="safe"],.login-hero) .night-scene, [data-scene-choice="senja"] i {filter:hue-rotate(86deg) saturate(.85) brightness(1.16)}
+:root[data-layout="modern"][data-scene="senja"] #hero[data-state="safe"] {background:linear-gradient(110deg,#322243,#54375d);--signal:#ffe6b2}
+:root[data-layout="modern"][data-scene="fajar"] #hero[data-state="safe"] {background:linear-gradient(110deg,#103939,#146957)}
+.calm-setting {margin:4px 0 16px}
+:root.calm *, :root.calm *::before, :root.calm *::after {animation:none!important; transition:none!important;scroll-behavior:auto!important}
+:root.calm .hero-canvas { display:none; }
+.push-card .card-head {flex-wrap:wrap;gap:9px}
+.push-checks,.push-summary {display:flex;align-items:center;gap:8px; flex-wrap:wrap; margin-top:12px}
+.push-checks span {display:inline-flex; align-items:center;gap:5px;padding:6px 9px;color:var(--amber);background:var(--amber-soft);border-radius:9px;font-size:12px;font-weight:650}
+.push-checks span[data-ok="true"] {color:var(--mint);background:var(--mint-soft)}
+.push-checks span::before {content:'○'}
+.push-checks span[data-ok="true"]::before {content:'✓'}
+#push-note,#push-result {font-size:13px;line-height:1.65;text-align:left;overflow-wrap:anywhere}
+#push-note {margin:14px 0;color:var(--ink-soft)}
+#push-result:not(:empty) {margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--sky-soft);color:var(--sky)}
+.push-summary {justify-content:space-between;font-size:12px;color:var(--muted)}
+.push-summary button {min-height:36px}
+#push-card {scroll-margin-top:15px}
