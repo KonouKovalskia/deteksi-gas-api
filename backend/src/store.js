@@ -1,8 +1,9 @@
+import { check } from '../../dashboard/guard.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fail } from './errors.js';
 
-export const COMMANDS = ['mute', 'unmute', 'valve_close', 'valve_open', 'buzzer_test', 'calibrate', 'wifi_setup'];
+export const COMMANDS = ['configure','ota','mute', 'unmute', 'valve_close', 'valve_open', 'buzzer_test', 'calibrate', 'wifi_setup'];
 export const RANGES = {
   '1m': 60_000,
   '5m': 300_000,
@@ -22,6 +23,7 @@ const isBool = (v) => typeof v === 'boolean';
 const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
 const LABELS = {
+  configure:'Pengaturan sensor', ota:'Mulai OTA',
   mute: 'Matikan buzzer',
   unmute: 'Nyalakan buzzer',
   valve_close: 'Tutup katup',
@@ -111,6 +113,10 @@ function normalizeFrame(raw, deviceId) {
   if (raw.bahaya !== (raw.adaGas || raw.adaApi)) fail(400, 'Status bahaya tidak konsisten.');
 
   return {
+    ...(raw.protocol===1 && Array.isArray(raw.cfg) && raw.cfg.length===15 && raw.cfg.every(Number.isInteger) ? {
+      pendingAlarm:isInt(raw.pendingAlarm,0,3)?raw.pendingAlarm:0, cfg:raw.cfg, stable:raw.stable===true, fault:raw.fault===true, filtered:raw.filtered,
+      build:raw.build, otaReady:raw.otaReady===true, progress:raw.progress,
+    } : {}),
     fw: raw.fw || '?',
     gas: raw.gas,
     gasBaseline: raw.gasBaseline,
@@ -306,6 +312,8 @@ export class Store {
     if (!f.cmdOk) {
       const hint = REJECT_HINT[p.cmd] ? ` ${REJECT_HINT[p.cmd]}` : '';
       this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, `Ditolak perangkat.${hint}`.trim());
+    } else if (p.cmd==='configure'||p.cmd==='ota'){
+      this.log('control','info',LABELS[p.cmd],p.cmd==='ota'?'Permintaan diterima. Periksa nomor build setelah restart.':'Diterapkan oleh '+p.by+' · '+f.cfg?.join(', '));
     } else if (p.cmd === 'buzzer_test') {
       this.log('control', 'info', 'Tes buzzer dijalankan', `Oleh ${p.by}.`);
     } else if (p.cmd === 'calibrate') {
@@ -474,6 +482,16 @@ export class Store {
 
     const base = rebooted ? null : prev;
     this.logTransitions(base, f, now);
+    // Recover alarms that started and cleared between two telemetry frames.
+    const missed=(f.pendingAlarm||0)&~(base?.pendingAlarm||0)&~((f.adaGas?1:0)|(f.adaApi?2:0));
+    if(missed&&!f.bahaya){
+      const recovered={...f,adaGas:!!(missed&1),adaApi:!!(missed&2)};
+      this.openIncident(recovered,now);
+      this.closeIncident(now,{recovered:true});
+      this.log('alarm','warn','Alarm tersimpan dari ESP32',causeText(causeList(recovered))+' · waktu penerimaan, bukan waktu pemicu');
+    }
+    if(base?.pendingAlarm&&!f.pendingAlarm&&!f.bahaya)
+      this.log('control','info','Alarm diakui','Buzzer dimatikan setelah sensor pulih.');
     this.lastActor = null;
 
     this.latest = { ...f, receivedAt: iso(now) };
@@ -504,7 +522,7 @@ export class Store {
 
     this.markDirty();
     this.emit();
-    return this.pending ? { cmd: this.pending.cmd, id: this.pending.id } : { cmd: null, id: 0 };
+    return this.pending ? { cmd: this.pending.cmd, id: this.pending.id, payload:this.pending.payload } : { cmd: null, id: 0 };
   }
 
   tick() {
@@ -543,7 +561,7 @@ export class Store {
     }
   }
 
-  submitCommand(cmd, by) {
+  submitCommand(cmd, by, options={}) {
     if (!COMMANDS.includes(cmd)) fail(400, 'Perintah tidak dikenal.');
     const now = this.now();
     if (!this.online || !this.latest || now - this.lastSeen > this.onlineMs) {
@@ -552,8 +570,24 @@ export class Store {
     if (this.pending) fail(409, 'Masih ada perintah yang menunggu konfirmasi perangkat.');
     const t = this.latest;
 
-    if (cmd === 'mute') {
-      if (!t.bahaya) fail(409, 'Buzzer tidak sedang berbunyi.');
+    let payload;
+    if(t.pendingAlarm && !['mute','valve_close'].includes(cmd))fail(409,'Akui alarm terlebih dahulu.');
+    if(t.cfg && t.progress>0 && !['mute','unmute','valve_close'].includes(cmd))fail(409,'Pembaruan berlangsung.');
+    if(t.cfg && ['calibrate','valve_open','configure','ota'].includes(cmd) &&
+       (!t.stable||t.fault||t.warmup||t.bahaya))fail(409,'Tunggu sinyal stabil dan alarm selesai.');
+    if(cmd==='configure'||cmd==='ota'){
+      if(!t.cfg||this.demo||!t.valveManual||!t.valveTutup)fail(409,'Perlu firmware kompatibel dan katup ditutup manual.');
+      if(cmd==='configure'){
+        if(options.baseline!==t.gasBaseline||JSON.stringify(options.previous)!==JSON.stringify(t.cfg))fail(409,'Konfigurasi berubah. Muat ulang nilai alat.');
+        const error=check(options.cfg,t.gasBaseline);
+        if(error)fail(400,error);
+        payload=[t.gasBaseline,...t.cfg,...options.cfg];
+      }else{
+        if(!t.otaReady||!isInt(options.build,t.build+1,2147483647))fail(409,'OTA tidak tersedia atau versi lama.');
+        payload=[options.build];
+      }
+    } else if (cmd === 'mute') {
+      if (!t.bahaya&&!t.pendingAlarm) fail(409, 'Buzzer tidak sedang berbunyi.');
       if (t.buzzerMuted) fail(409, 'Buzzer sudah dimatikan.');
     } else if (cmd === 'unmute') {
       if (!t.bahaya) fail(409, 'Tidak ada alarm aktif.');
@@ -566,6 +600,12 @@ export class Store {
     } else if (cmd === 'buzzer_test') {
       if (t.bahaya) fail(409, 'Buzzer sedang berbunyi karena bahaya.');
     } else if (cmd === 'calibrate') {
+      if(t.cfg&&(!t.valveTutup||!t.valveManual))fail(409,'Tutup katup terlebih dahulu.');
+      if(options.manual!==undefined){
+        if(!t.cfg||!isInt(options.manual,30,3944)||Math.abs(t.gas-options.manual)>40||check(t.cfg,options.manual))
+          fail(400,'Baseline harus dekat dengan pembacaan udara bersih dan sesuai ambang.');
+        payload=[options.manual];
+      }
       if (!t.gasEnabled) fail(409, 'Sensor gas sedang dinonaktifkan.');
       if (t.warmup) fail(409, 'Tunggu pemanasan sensor gas selesai.');
       if (t.bahaya) fail(409, 'Kalibrasi tidak bisa dilakukan saat bahaya masih terdeteksi.');
@@ -575,7 +615,7 @@ export class Store {
 
     this.nextCmdId = Math.max(Math.floor(now / 1000), this.nextCmdId + 1);
     if (this.nextCmdId > 4_294_967_295) this.nextCmdId = 1;
-    this.pending = { id: this.nextCmdId, cmd, by, at: now };
+    this.pending = { id: this.nextCmdId, cmd, by, at: now, payload };
     this.markDirty();
     this.emit();
     return { id: this.pending.id, cmd, by, at: iso(now) };
