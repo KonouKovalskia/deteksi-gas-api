@@ -24,7 +24,7 @@ if(cmd==='init'){
  writeFileSync(header,source);writeFileSync('ota-public.pem',pem);
  console.log('Gunakan isi ota-public.pem di Render sebagai OTA_PUBLIC_KEY. Simpan cadangan kunci privat secara terpisah.');
 }else if(cmd==='sign'){
- if(readFileSync(header,'utf8')!==source)throw Error('Versi atau kunci berbeda. Jalankan init dan kompilasi ulang.');
+ if(readFileSync(header,'utf8').replace(/\r\n/g,'\n')!==source)throw Error('Versi atau kunci berbeda. Jalankan init dan kompilasi ulang.');
  const image=readFileSync(input);
  if(image.length>0x140000||image[0]!==233||!image.includes(point)||!image.includes(Buffer.from('GUARD-BUILD-'+build+'\0')))throw Error('Gunakan .ino.bin hasil build dan kunci ini.');
  const h=Buffer.alloc(40);h.write('LPG1');h.writeUInt32BE(build,4);
