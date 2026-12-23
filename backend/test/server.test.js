@@ -786,3 +786,94 @@ test('konfigurasi live wajib punya kunci dan sandi', () => {
     /berbeda/,
   );
 });
+
+import {defaults,check} from '../../dashboard/guard.js';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
+const enhanced=()=>baseFrame({protocol:1,cfg:defaults,stable:true,build:2400,otaReady:true,
+  valveTutup:true,valveManual:true,relayNyala:false,gasBaseline:140,gas:145,gasDelta:5});
+test('400 absolut dan +400 berbeda, validasi batas, tipe dan histeresis',()=>{
+ assert.equal(check([1,400,...defaults.slice(2)],140),'');
+ assert.ok(check([1,400,...defaults.slice(2)],390));
+ assert.equal(check([0,400,...defaults.slice(2)],390),'');
+ for(let i=0;i<15;i++)for(const v of [-1,999999,1.3,'1',null]){
+  const c=defaults.slice(); c[i]=v; assert.ok(check(c,140));
+ }
+});
+test('konfigurasi hanya operator, cek nilai lama, alarm, stabilitas, ACK',async()=>{
+ const {app,base}=await startApp();
+ try{
+  const op=await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+  const viewer=await login(base,'pemantau',ENV.LIVE_VIEWER_PASSWORD);
+  const frame=enhanced(),cfg=[1,400,...defaults.slice(2)];
+  const send=(cookie=op,options={})=>fetch(base+'/api/command',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({cmd:'configure',cfg,baseline:140,previous:defaults,...options})});
+  for(const changes of [{protocol:0},{stable:false},{fault:true},{warmup:true},{valveManual:false},{bahaya:true,adaGas:true}]){
+   await postFrame(base,{...frame,...changes});assert.equal((await send()).status,409);
+  }
+  await postFrame(base,frame);
+  assert.equal((await send(viewer)).status,403);
+  assert.equal((await send(op,{baseline:400})).status,409);
+  assert.equal((await send(op,{cfg:[1]})).status,400);
+  assert.equal((await send()).status,202);
+  const r=await (await postFrame(base,frame)).json();
+  assert.deepEqual(r.payload,[140,...defaults,...cfg]);
+  await postFrame(base,{...frame,cmdId:r.id,cmdOk:true,cfg,gasMargin:260});
+  const state=await getState(base,op);assert.equal(state.command.last.ok,true);
+  assert.deepEqual(state.telemetry.cfg,cfg);
+ }finally{await app.close();}
+});
+test('OTA menolak paket rusak, versi lama, viewer dan unduhan tanpa kunci',async()=>{
+ const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+ const {app,base}=await startApp({env:{OTA_PUBLIC_KEY:publicKey.export({type:'spki',format:'pem'})}});
+ try{
+  const op=await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+  const viewer=await login(base,'pemantau',ENV.LIVE_VIEWER_PASSWORD);
+  const frame=enhanced();await postFrame(base,frame);
+  const packet=(version)=>{
+   const data=Buffer.alloc(2048,233),h=Buffer.alloc(40);h.write('LPG1');h.writeUInt32BE(version,4);
+   createHash('sha256').update(data).digest().copy(h,8);
+   return Buffer.concat([h,sign('sha256',h,{key:privateKey,dsaEncoding:'ieee-p1363'}),data]);
+  };
+  const upload=(body,cookie=op)=>fetch(base+'/api/firmware',{method:'POST',headers:{cookie,'Content-Type':'application/octet-stream'},body});
+  const bad=packet(2401);bad[140]^=1;
+  assert.equal((await upload(bad)).status,400);
+  assert.equal((await upload(packet(2400))).status,409);
+  const valid=packet(2401);
+  assert.equal((await upload(valid,viewer)).status,403);
+  assert.equal((await upload(valid)).status,202);
+  const image=base+'/api/image?build=2401';
+  assert.equal((await fetch(image)).status,401);
+  assert.deepEqual(Buffer.from(await (await fetch(image,{headers:{'X-Kunci-Alat':ENV.KUNCI_ALAT}})).arrayBuffer()),valid);
+ }finally{await app.close();}
+});
+
+test('api hilang tetapi buzzer menunggu operator, riwayat tetap ada setelah mute',async()=>{
+ const {app,base}=await startApp();
+ try{
+  const op=await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+  const frame={...enhanced(),flameEnabled:true};
+  await postFrame(base,{...frame,pendingAlarm:2,adaApi:true,bahaya:true,buzzerNyala:true,api:420});
+  await postFrame(base,{...frame,pendingAlarm:2,buzzerNyala:true});
+  assert.equal((await command(base,op,'valve_open')).status,409);
+  const r=await command(base,op,'mute');assert.equal(r.status,202);
+  await postFrame(base,{...frame,cmdId:(await r.json()).command.id});
+  const state=await getState(base,op);
+  assert.equal(state.incidents.length,1);
+  assert.deepEqual(state.incidents[0].causes,['api']);
+  assert.ok(state.incidents[0].endedAt);
+  assert.equal(state.incidents[0].minApi,420);
+  await postFrame(base,{...frame,pendingAlarm:1,buzzerNyala:true});
+  await postFrame(base,{...frame,pendingAlarm:1,buzzerNyala:true});
+  assert.equal((await getState(base,op)).incidents.length,2);
+ }finally{await app.close();}
+});
+test('buzzer dibisukan tidak menghapus insiden gabungan',async()=>{
+ const {app,base}=await startApp();
+ try{
+  const op=await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+  const gas={...enhanced(),bahaya:true,gas:830,gasDelta:690,adaGas:true,buzzerMuted:true};
+  await postFrame(base,gas);
+  await postFrame(base,{...gas,adaApi:true,flameEnabled:true,api:830,pendingAlarm:2,buzzerNyala:true,buzzerMuted:false});
+  const [inc]= (await getState(base,op)).incidents;
+  assert.equal(inc.mutedDuring,true);assert.deepEqual(inc.causes,['gas','api']);
+ }finally{await app.close();}
+});
