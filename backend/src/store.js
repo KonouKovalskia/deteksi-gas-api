@@ -1,8 +1,9 @@
+import { check } from '../../dashboard/guard.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fail } from './errors.js';
 
-export const COMMANDS = ['mute', 'unmute', 'valve_close', 'valve_open', 'buzzer_test', 'calibrate', 'wifi_setup'];
+export const COMMANDS = ['configure','ota','mute', 'unmute', 'valve_close', 'valve_open', 'buzzer_test', 'calibrate', 'wifi_setup'];
 export const RANGES = {
   '1m': 60_000,
   '5m': 300_000,
@@ -17,11 +18,13 @@ const MAX_SAMPLES = 1000;
 const MAX_BUCKETS = 1500;
 const MAX_POINTS = 480;
 const MAX_EVENTS = 200;
+const MAX_INCIDENTS = 500;
 const iso = (ms) => new Date(ms).toISOString();
 const isBool = (v) => typeof v === 'boolean';
 const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
 const LABELS = {
+  configure:'Pengaturan sensor', ota:'Mulai OTA',
   mute: 'Matikan buzzer',
   unmute: 'Nyalakan buzzer',
   valve_close: 'Tutup katup',
@@ -110,7 +113,57 @@ function normalizeFrame(raw, deviceId) {
   if (raw.relayNyala !== undefined && !isBool(raw.relayNyala)) fail(400, 'Field relayNyala tidak valid.');
   if (raw.bahaya !== (raw.adaGas || raw.adaApi)) fail(400, 'Status bahaya tidak konsisten.');
 
+  let protocol = {};
+  if (raw.protocol === 1) {
+    const pendingAlarm = raw.pendingAlarm === undefined ? 0 : raw.pendingAlarm;
+    const filtered = raw.filtered === undefined ? raw.gas : raw.filtered;
+    const progress = raw.progress === undefined ? 0 : raw.progress;
+    if (!isInt(pendingAlarm, 0, 3)) fail(400, 'Field pendingAlarm tidak valid.');
+    if (!isInt(filtered, 0, 4095)) fail(400, 'Field filtered tidak valid.');
+    if (!isInt(progress, -1, 100)) fail(400, 'Field progress tidak valid.');
+    if (!Array.isArray(raw.cfg) || raw.cfg.length !== 15 || !raw.cfg.every(Number.isInteger)) {
+      fail(400, 'Field cfg tidak valid.');
+    }
+    const cfgError = check(raw.cfg, raw.warmup && raw.gasBaseline === 0 ? 140 : raw.gasBaseline);
+    if (cfgError) fail(400, `Konfigurasi perangkat tidak valid: ${cfgError}`);
+    if (typeof raw.stable !== 'boolean' || typeof raw.fault !== 'boolean' || typeof raw.otaReady !== 'boolean') {
+      fail(400, 'Field status protokol tidak valid.');
+    }
+    if (!isInt(raw.build, 2400, 2_147_483_647)) fail(400, 'Field build tidak valid.');
+    protocol = {
+      pendingAlarm,
+      cfg: raw.cfg,
+      stable: raw.stable,
+      fault: raw.fault,
+      filtered,
+      build: raw.build,
+      otaReady: raw.otaReady,
+      progress,
+    };
+  }
+
+  let rec = null;
+  if (raw.rec !== undefined) {
+    const r = raw.rec;
+    if (
+      !r || typeof r !== 'object' || Array.isArray(r) ||
+      !isInt(r.id, 1, 0xffffffff) ||
+      !isInt(r.start, 0, 2_000_000_000) ||
+      !isInt(r.end, 0, 2_000_000_000) ||
+      !isInt(r.peakDelta, 0, 4095) ||
+      !isInt(r.minApi, 0, 4095) ||
+      !isInt(r.causes, 1, 3) ||
+      !isInt(r.flags, 0, 63) ||
+      (r.start > 0 && r.end > 0 && r.end < r.start)
+    ) {
+      fail(400, 'Field rec tidak valid.');
+    }
+    rec = { id: r.id, start: r.start, end: r.end, peakDelta: r.peakDelta, minApi: r.minApi, causes: r.causes, flags: r.flags };
+  }
+
   return {
+    ...protocol,
+    ...(rec ? { rec } : {}),
     fw: raw.fw || '?',
     gas: raw.gas,
     gasBaseline: raw.gasBaseline,
@@ -166,6 +219,7 @@ export class Store {
     this.lastCommand = null;
     this.dangerSince = null;
     this.incidents = [];
+    this.unacknowledgedIncidentIds = [];
     this.nextIncidentId = 1;
     this.lastActor = null;
     this.buckets = [];
@@ -176,6 +230,10 @@ export class Store {
     this.simulator = null;
     this.saveTimer = null;
     this.dirty = false;
+    this.cloud = null;
+    this.cloudReady = false;
+    this.lastCloudJson = null;
+    this.cloudSave = null;
 
     this.load();
   }
@@ -192,7 +250,14 @@ export class Store {
         this.events = Array.isArray(data.events) ? data.events.slice(0, MAX_EVENTS) : [];
         this.lastCommand = data.lastCommand || null;
         this.dangerSince = Number.isFinite(data.dangerSince) ? data.dangerSince : null;
-        this.incidents = Array.isArray(data.incidents) ? data.incidents.filter((i) => Number.isFinite(i?.startedAt)) : [];
+        this.incidents = Array.isArray(data.incidents)
+          ? data.incidents.filter((i) => Number.isFinite(i?.startedAt)).slice(0, MAX_INCIDENTS)
+          : [];
+        this.unacknowledgedIncidentIds = Array.isArray(data.unacknowledgedIncidentIds)
+          ? data.unacknowledgedIncidentIds.filter((id) => this.incidents.some((i) => i.id === id))
+          : this.incidents
+              .filter((i) => (i.buzzerLatched || i.endedAt == null) && !i.acknowledgedAt)
+              .map((i) => i.id);
         this.nextIncidentId = Number.isFinite(data.nextIncidentId)
           ? data.nextIncidentId
           : this.incidents.length + 1;
@@ -224,8 +289,75 @@ export class Store {
     }
   }
 
+  async loadCloud(cloud = this.cloud) {
+    this.cloud = cloud;
+    if (!cloud) return;
+    const data = await cloud.load();
+    this.cloudReady = Boolean(cloud.available);
+    if (data && typeof data === 'object') {
+      const incidentMap = new Map();
+      for (const i of [...(Array.isArray(data.incidents) ? data.incidents : []), ...this.incidents]) {
+        if (!i || !Number.isFinite(i.startedAt)) continue;
+        const key = i.offlineId || i.id;
+        const prev = incidentMap.get(key);
+        if (!prev || (i.acknowledgedAt && !prev.acknowledgedAt)) incidentMap.set(key, i);
+      }
+      this.incidents = [...incidentMap.values()].sort((a, b) => b.startedAt - a.startedAt).slice(0, MAX_INCIDENTS);
+      this.unacknowledgedIncidentIds = [
+        ...new Set([
+          ...(this.unacknowledgedIncidentIds || []),
+          ...(Array.isArray(data.unacknowledgedIncidentIds) ? data.unacknowledgedIncidentIds : []),
+        ]),
+      ].filter((id) => this.incidents.some((i) => i.id === id));
+      if (Number.isFinite(data.nextIncidentId)) {
+        this.nextIncidentId = Math.max(this.nextIncidentId, data.nextIncidentId);
+      }
+      const eventMap = new Map();
+      for (const e of [...(Array.isArray(data.events) ? data.events : []), ...this.events]) {
+        if (e && typeof e.id === 'string') eventMap.set(e.id, e);
+      }
+      this.events = [...eventMap.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, MAX_EVENTS);
+      if (Number.isFinite(data.nextEventId)) this.nextEventId = Math.max(this.nextEventId, data.nextEventId);
+      this.lastCloudJson = JSON.stringify(this.cloudPayload());
+    }
+  }
+
+  cloudPayload() {
+    return {
+      incidents: this.incidents,
+      unacknowledgedIncidentIds: this.unacknowledgedIncidentIds,
+      nextIncidentId: this.nextIncidentId,
+      events: this.events.slice(0, MAX_EVENTS),
+      nextEventId: this.nextEventId,
+    };
+  }
+
+  pushCloud() {
+    if (!this.cloud || !this.cloudReady) return;
+    const payload = this.cloudPayload();
+    const json = JSON.stringify(payload);
+    if (json === this.lastCloudJson) return;
+    this.lastCloudJson = json;
+    this.cloudSave = this.cloud.save(payload).then((ok) => {
+      if (!ok) this.lastCloudJson = null;
+    }).catch((err) => {
+      this.lastCloudJson = null;
+      console.error('Sinkron database gagal:', err?.message || err);
+    });
+  }
+
+  async closeCloud() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.flush();
+    if (this.cloudSave) await this.cloudSave.catch(() => {});
+    if (this.cloud) await this.cloud.close().catch(() => {});
+  }
+
   markDirty() {
-    if (!this.filePath) return;
+    if (!this.filePath && !this.cloud) return;
     this.dirty = true;
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
@@ -236,29 +368,39 @@ export class Store {
   }
 
   flush() {
-    if (!this.filePath || !this.dirty) return;
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true });
-      writeFileSync(
-        this.filePath,
-        JSON.stringify({
-          latest: this.latest,
-          lastSeen: this.lastSeen,
-          samples: this.samples,
-          buckets: this.buckets,
-          events: this.events,
-          lastCommand: this.lastCommand,
-          dangerSince: this.dangerSince,
-          incidents: this.incidents,
-          nextIncidentId: this.nextIncidentId,
-          nextEventId: this.nextEventId,
-          nextCmdId: this.nextCmdId,
-        }),
-      );
+    if (!this.dirty) return;
+    if (!this.filePath && !this.cloud) {
       this.dirty = false;
-    } catch (err) {
-      console.error('Gagal menyimpan data:', err?.message || err);
+      return;
     }
+    if (this.filePath) {
+      try {
+        mkdirSync(dirname(this.filePath), { recursive: true });
+        writeFileSync(
+          this.filePath,
+          JSON.stringify({
+            latest: this.latest,
+            lastSeen: this.lastSeen,
+            samples: this.samples,
+            buckets: this.buckets,
+            events: this.events,
+            lastCommand: this.lastCommand,
+            dangerSince: this.dangerSince,
+            incidents: this.incidents,
+            unacknowledgedIncidentIds: this.unacknowledgedIncidentIds,
+            nextIncidentId: this.nextIncidentId,
+            nextEventId: this.nextEventId,
+            nextCmdId: this.nextCmdId,
+          }),
+        );
+        this.dirty = false;
+      } catch (err) {
+        console.error('Gagal menyimpan data:', err?.message || err);
+      }
+    } else {
+      this.dirty = false;
+    }
+    if (this.cloud) this.pushCloud();
   }
 
   close() {
@@ -306,6 +448,8 @@ export class Store {
     if (!f.cmdOk) {
       const hint = REJECT_HINT[p.cmd] ? ` ${REJECT_HINT[p.cmd]}` : '';
       this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, `Ditolak perangkat.${hint}`.trim());
+    } else if (p.cmd==='configure'||p.cmd==='ota'){
+      this.log('control','info',LABELS[p.cmd],p.cmd==='ota'?'Permintaan diterima. Periksa nomor build setelah restart.':'Diterapkan oleh '+p.by+' · '+f.cfg?.join(', '));
     } else if (p.cmd === 'buzzer_test') {
       this.log('control', 'info', 'Tes buzzer dijalankan', `Oleh ${p.by}.`);
     } else if (p.cmd === 'calibrate') {
@@ -319,6 +463,26 @@ export class Store {
       );
     } else if (['mute', 'unmute', 'valve_close', 'valve_open'].includes(p.cmd)) {
       this.lastActor = { cmd: p.cmd, by: p.by };
+    }
+    if (p.cmd === 'mute' && f.cmdOk) {
+      const targets = new Set(this.unacknowledgedIncidentIds || []);
+      const active = this.activeIncident();
+      if (active) targets.add(active.id);
+      for (const inc of this.incidents) {
+        if (!targets.has(inc.id)) continue;
+        if (!inc.acknowledgedAt) inc.acknowledgedAt = now;
+        inc.acknowledgedBy = p.by;
+        inc.mutedDuring = true;
+      }
+      this.unacknowledgedIncidentIds = [];
+      this.lastLatchedIncidentId = null;
+      this.markDirty();
+    } else if (p.cmd === 'unmute' && f.cmdOk) {
+      const active = this.activeIncident();
+      if (active) {
+        active.acknowledgedAt = null;
+        active.acknowledgedBy = null;
+      }
     }
   }
 
@@ -334,25 +498,37 @@ export class Store {
   openIncident(f, now) {
     const incident = {
       id: `inc-${this.nextIncidentId++}`,
+      deviceId: this.deviceId,
       startedAt: now,
       endedAt: null,
       durationMs: null,
       causes: causeList(f),
+      gasDetected: !!f.adaGas,
+      apiDetected: !!f.adaApi,
       peakGas: f.gas,
       peakGasDelta: f.gasDelta,
       minApi: f.api,
       mutedDuring: f.buzzerMuted,
       valveClosed: f.valveTutup,
       closedByReboot: false,
+      recovered: false,
+      buzzerLatched: false,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      source: 'sensor',
     };
     this.incidents.unshift(incident);
-    if (this.incidents.length > 100) this.incidents.length = 100;
+    if (this.incidents.length > MAX_INCIDENTS) this.incidents.length = MAX_INCIDENTS;
+    if (!this.unacknowledgedIncidentIds.includes(incident.id)) this.unacknowledgedIncidentIds.push(incident.id);
+    return incident;
   }
 
   updateIncident(incident, f) {
     if (!incident) return;
     for (const cause of causeList(f)) {
       if (!incident.causes.includes(cause)) incident.causes.push(cause);
+      if (cause === 'gas') incident.gasDetected = true;
+      if (cause === 'api') incident.apiDetected = true;
     }
     incident.peakGas = Math.max(incident.peakGas, f.gas);
     incident.peakGasDelta = Math.max(incident.peakGasDelta, f.gasDelta);
@@ -363,10 +539,11 @@ export class Store {
 
   closeIncident(now, extra = {}) {
     const incident = this.activeIncident();
-    if (!incident) return;
+    if (!incident) return null;
     incident.endedAt = now;
     incident.durationMs = Math.max(0, now - incident.startedAt);
     Object.assign(incident, extra);
+    return incident;
   }
 
   logTransitions(base, f, now) {
@@ -385,13 +562,28 @@ export class Store {
       this.log('alarm', 'danger', dangerTitle(causes), dangerDetail(f));
     } else if (base.bahaya && !f.bahaya) {
       const duration = this.dangerSince ? formatDuration((now - this.dangerSince) / 1000) : null;
+      const closing = this.activeIncident();
       this.closeIncident(now);
+      if (closing) {
+        closing.buzzerLatched = Boolean(f.pendingAlarm);
+        if (f.buzzerMuted) closing.mutedDuring = true;
+        if (f.valveTutup) closing.valveClosed = true;
+        if (f.pendingAlarm) {
+          if (!this.unacknowledgedIncidentIds.includes(closing.id)) this.unacknowledgedIncidentIds.push(closing.id);
+        } else {
+          this.unacknowledgedIncidentIds = this.unacknowledgedIncidentIds.filter((id) => id !== closing.id);
+        }
+      }
       this.dangerSince = null;
       this.log(
         'alarm',
         'ok',
         'Kondisi aman kembali',
-        duration ? `Bahaya berlangsung ${duration}. Alarm dan buzzer siap lagi.` : 'Alarm dan buzzer siap lagi.',
+        f.pendingAlarm
+          ? `Sensor sudah aman${duration ? ` setelah ${duration}` : ''}. Buzzer masih menunggu konfirmasi operator.`
+          : duration
+            ? `Bahaya berlangsung ${duration}. Alarm dan buzzer siap lagi.`
+            : 'Alarm dan buzzer siap lagi.',
       );
     } else if (base.bahaya && f.bahaya) {
       const added = causes.filter((c) => !prevCauses.includes(c));
@@ -411,6 +603,11 @@ export class Store {
           `Suara dibisukan${this.actorText('mute')}. Status bahaya tetap aktif sampai sensor kembali normal.`,
         );
       } else {
+        const active = this.activeIncident();
+        if (active) {
+          active.acknowledgedAt = null;
+          active.acknowledgedBy = null;
+        }
         this.log(
           'control',
           'info',
@@ -442,8 +639,58 @@ export class Store {
     }
   }
 
+  recordOfflineIncident(rec, now, frame) {
+    const offlineId = `${this.deviceId}:${rec.id}`;
+    if (this.incidents.some((i) => i.offlineId === offlineId)) return false;
+    const accurate = !(rec.flags & 8) && rec.start >= 1_700_000_000 && rec.end >= rec.start && rec.end > 0;
+    const startedAt = accurate ? rec.start * 1000 : now;
+    const endedAt = accurate ? rec.end * 1000 : now;
+    const causes = [];
+    if (rec.causes & 1) causes.push('gas');
+    if (rec.causes & 2) causes.push('api');
+    const incident = {
+      id: `inc-${this.nextIncidentId++}`,
+      deviceId: this.deviceId,
+      offlineId,
+      startedAt,
+      endedAt,
+      durationMs: accurate ? Math.max(0, endedAt - startedAt) : 0,
+      causes,
+      gasDetected: !!(rec.causes & 1),
+      apiDetected: !!(rec.causes & 2),
+      peakGas: Math.min(4095, Math.max(0, (frame.gasBaseline || 0) + rec.peakDelta)),
+      peakGasDelta: rec.peakDelta,
+      minApi: rec.minApi,
+      mutedDuring: !!(rec.flags & 1),
+      valveClosed: !!(rec.flags & 2),
+      closedByReboot: !!(rec.flags & 4),
+      recovered: !accurate,
+      estimatedTime: !accurate || !!(rec.flags & 8),
+      buzzerLatched: false,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      source: 'offline',
+    };
+    this.incidents.push(incident);
+    this.incidents.sort((a, b) => b.startedAt - a.startedAt);
+    if (this.incidents.length > MAX_INCIDENTS) this.incidents.length = MAX_INCIDENTS;
+    const timeNote = accurate
+      ? `Waktu ${iso(startedAt)} – ${iso(endedAt)}.`
+      : 'Waktu perkiraan: memakai waktu penerimaan server.';
+    this.log(
+      'alarm',
+      'warn',
+      'Alarm offline tersinkron',
+      `${causeText(causes)} · puncak gas +${rec.peakDelta} ADC · api terendah ${rec.minApi} ADC. ${timeNote}`,
+    );
+    this.markDirty();
+    return true;
+  }
+
   ingest(rawFrame) {
     const f = normalizeFrame(rawFrame, this.deviceId);
+    const offlineRec = f.rec || null;
+    if (f.rec) delete f.rec;
     const now = this.now();
     const prev = this.latest;
     const wasOnline = this.online;
@@ -474,6 +721,22 @@ export class Store {
 
     const base = rebooted ? null : prev;
     this.logTransitions(base, f, now);
+    if (offlineRec) this.recordOfflineIncident(offlineRec, now, f);
+    // Recover alarms that started and cleared between two telemetry frames.
+    const missed=(f.pendingAlarm||0)&~(base?.pendingAlarm||0)&~((f.adaGas?1:0)|(f.adaApi?2:0));
+    if(missed&&!f.bahaya&&!offlineRec){
+      const recovered={...f,adaGas:!!(missed&1),adaApi:!!(missed&2)};
+      const incident = this.openIncident(recovered,now);
+      this.closeIncident(now,{recovered:true,buzzerLatched:Boolean(f.pendingAlarm),source:'offline-recovered'});
+      if (f.pendingAlarm && !this.unacknowledgedIncidentIds.includes(incident.id)) {
+        this.unacknowledgedIncidentIds.push(incident.id);
+      } else if (!f.pendingAlarm) {
+        this.unacknowledgedIncidentIds = this.unacknowledgedIncidentIds.filter((id) => id !== incident.id);
+      }
+      this.log('alarm','warn','Alarm tersimpan dari ESP32',causeText(causeList(recovered))+' · waktu penerimaan, bukan waktu pemicu');
+    }
+    if(base?.pendingAlarm&&!f.pendingAlarm&&!f.bahaya)
+      this.log('control','info','Alarm diakui',`Buzzer dimatikan setelah sensor pulih${this.actorText('mute')}.`);
     this.lastActor = null;
 
     this.latest = { ...f, receivedAt: iso(now) };
@@ -504,7 +767,7 @@ export class Store {
 
     this.markDirty();
     this.emit();
-    return this.pending ? { cmd: this.pending.cmd, id: this.pending.id } : { cmd: null, id: 0 };
+    return this.pending ? { cmd: this.pending.cmd, id: this.pending.id, payload:this.pending.payload } : { cmd: null, id: 0 };
   }
 
   tick() {
@@ -543,7 +806,7 @@ export class Store {
     }
   }
 
-  submitCommand(cmd, by) {
+  submitCommand(cmd, by, options={}) {
     if (!COMMANDS.includes(cmd)) fail(400, 'Perintah tidak dikenal.');
     const now = this.now();
     if (!this.online || !this.latest || now - this.lastSeen > this.onlineMs) {
@@ -552,8 +815,24 @@ export class Store {
     if (this.pending) fail(409, 'Masih ada perintah yang menunggu konfirmasi perangkat.');
     const t = this.latest;
 
-    if (cmd === 'mute') {
-      if (!t.bahaya) fail(409, 'Buzzer tidak sedang berbunyi.');
+    let payload;
+    if(t.pendingAlarm && !['mute','valve_close'].includes(cmd))fail(409,'Akui alarm terlebih dahulu.');
+    if(t.cfg && t.progress>0 && !['mute','unmute','valve_close'].includes(cmd))fail(409,'Pembaruan berlangsung.');
+    if(t.cfg && ['calibrate','valve_open','configure','ota'].includes(cmd) &&
+       (!t.stable||t.fault||t.warmup||t.bahaya))fail(409,'Tunggu sinyal stabil dan alarm selesai.');
+    if(cmd==='configure'||cmd==='ota'){
+      if(!t.cfg||this.demo||!t.valveManual||!t.valveTutup)fail(409,'Perlu firmware kompatibel dan katup ditutup manual.');
+      if(cmd==='configure'){
+        if(options.baseline!==t.gasBaseline||JSON.stringify(options.previous)!==JSON.stringify(t.cfg))fail(409,'Konfigurasi berubah. Muat ulang nilai alat.');
+        const error=check(options.cfg,t.gasBaseline);
+        if(error)fail(400,error);
+        payload=[t.gasBaseline,...t.cfg,...options.cfg];
+      }else{
+        if(!t.otaReady||!isInt(options.build,t.build+1,2147483647))fail(409,'OTA tidak tersedia atau versi lama.');
+        payload=[options.build];
+      }
+    } else if (cmd === 'mute') {
+      if (!t.bahaya&&!t.pendingAlarm) fail(409, 'Buzzer tidak sedang berbunyi.');
       if (t.buzzerMuted) fail(409, 'Buzzer sudah dimatikan.');
     } else if (cmd === 'unmute') {
       if (!t.bahaya) fail(409, 'Tidak ada alarm aktif.');
@@ -566,6 +845,12 @@ export class Store {
     } else if (cmd === 'buzzer_test') {
       if (t.bahaya) fail(409, 'Buzzer sedang berbunyi karena bahaya.');
     } else if (cmd === 'calibrate') {
+      if(t.cfg&&(!t.valveTutup||!t.valveManual))fail(409,'Tutup katup terlebih dahulu.');
+      if(options.manual!==undefined){
+        if(!t.cfg||!isInt(options.manual,30,3944)||Math.abs(t.gas-options.manual)>40||check(t.cfg,options.manual))
+          fail(400,'Baseline harus dekat dengan pembacaan udara bersih dan sesuai ambang.');
+        payload=[options.manual];
+      }
       if (!t.gasEnabled) fail(409, 'Sensor gas sedang dinonaktifkan.');
       if (t.warmup) fail(409, 'Tunggu pemanasan sensor gas selesai.');
       if (t.bahaya) fail(409, 'Kalibrasi tidak bisa dilakukan saat bahaya masih terdeteksi.');
@@ -575,7 +860,7 @@ export class Store {
 
     this.nextCmdId = Math.max(Math.floor(now / 1000), this.nextCmdId + 1);
     if (this.nextCmdId > 4_294_967_295) this.nextCmdId = 1;
-    this.pending = { id: this.nextCmdId, cmd, by, at: now };
+    this.pending = { id: this.nextCmdId, cmd, by, at: now, payload };
     this.markDirty();
     this.emit();
     return { id: this.pending.id, cmd, by, at: iso(now) };
@@ -703,11 +988,23 @@ export class Store {
   }
 
   formatIncident(incident) {
+    const causes = incident.causes || [];
     return {
       ...incident,
+      deviceId: incident.deviceId || this.deviceId,
+      gasDetected: causes.includes('gas'),
+      apiDetected: causes.includes('api'),
+      active: incident.endedAt == null,
+      kind: causes.length === 2 ? 'gas_api' : causes[0] || 'unknown',
+      source: incident.source || 'sensor',
       startedAt: iso(incident.startedAt),
       endedAt: incident.endedAt != null ? iso(incident.endedAt) : null,
+      acknowledgedAt: incident.acknowledgedAt != null ? iso(incident.acknowledgedAt) : null,
     };
+  }
+
+  allIncidents() {
+    return this.incidents.map((i) => this.formatIncident(i));
   }
 
   summary(now) {

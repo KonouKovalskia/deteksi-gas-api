@@ -16,7 +16,7 @@ const CMD_LABELS = {
   valve_close: 'Tutup katup',
   valve_open: 'Buka katup',
   buzzer_test: 'Tes buzzer',
-  calibrate: 'Kalibrasi sensor gas',
+  configure: 'Pengaturan sensor', ota:'Mulai OTA', calibrate: 'Kalibrasi sensor gas',
   wifi_setup: 'Mode atur Wi-Fi',
 };
 const TABS = ['monitor', 'riwayat', 'perangkat', 'info'];
@@ -57,6 +57,8 @@ let historyFilter = 'all';
 let historyTime = 'all';
 let historySearch = '';
 let incidentTime = 'all';
+let allIncidents = null;
+let allIncidentsLoading = null;
 let chartMetric = 'gas';
 let chartRange = '5m';
 let chartGeom = null;
@@ -869,6 +871,8 @@ function handleSessionLost() {
 function showLogin() {
   session = null;
   state = null;
+  allIncidents = null;
+  allIncidentsLoading = null;
   samples = [];
   lastSampleStamp = null;
   linkDown = false;
@@ -1045,7 +1049,7 @@ function checkCommandToast(snap) {
       toast(`${label} berhasil.`, 'success');
       if (cmd === 'wifi_setup') {
         setTimeout(() => {
-          toast('Sambungkan HP ke Wi-Fi LPG-Guard-Setup—halaman setup biasanya terbuka otomatis di http://lpg.guard.', 'info', 7000);
+          toast('Sambungkan HP ke Wi-Fi LPG-Guard-Setup (sandi hotspot dari Serial Monitor, kirim ?) — halaman setup biasanya terbuka otomatis di http://lpg.guard.', 'info', 9000);
         }, 1200);
       }
     } else if (last.timeout) {
@@ -1108,6 +1112,7 @@ function statusKind() {
   const t = state?.telemetry;
   if (!t) return 'never';
   if (!state.device?.online) return 'offline';
+  if(t.pendingAlarm)return 'danger';
   if (t.bahaya) return t.buzzerMuted ? 'danger-muted' : 'danger';
   if (t.warmup) return 'warmup';
   return 'safe';
@@ -1189,7 +1194,7 @@ function renderHero() {
 
   if (kind === 'never') {
     title = 'MENUNGGU';
-    desc = 'Belum ada data dari perangkat. Jika ESP32 baru dinyalakan, atur Wi-Fi lewat hotspot LPG-Guard-Setup.';
+    desc = 'Belum ada data dari perangkat. Jika ESP32 baru dinyalakan, atur Wi-Fi lewat hotspot LPG-Guard-Setup (sandi dari Serial Monitor dengan kirim ?).';
     pillIcon = 'i-wifi';
     pillText = 'Menunggu perangkat terhubung';
   } else if (kind === 'offline') {
@@ -1200,7 +1205,7 @@ function renderHero() {
       pillIcon = 'i-alert';
       pillText = `Terakhir: ${causeShort(t)} terdeteksi`;
     } else if (wifiSetupActive()) {
-      desc = 'ESP32 sedang berada di mode atur Wi-Fi. Sambungkan HP ke hotspot LPG-Guard-Setup; halaman setup terbuka otomatis di lpg.guard.';
+      desc = 'ESP32 sedang berada di mode atur Wi-Fi. Sambungkan HP ke hotspot LPG-Guard-Setup memakai sandi dari Serial Monitor (kirim ?); halaman setup terbuka otomatis di lpg.guard.';
       pillIcon = 'i-wifi';
       pillText = 'Mode atur Wi-Fi aktif';
     } else {
@@ -1209,7 +1214,7 @@ function renderHero() {
       pillText = 'Perangkat tidak mengirim data';
     }
   } else if (kind === 'danger' || kind === 'danger-muted') {
-    title = 'BAHAYA';
+    title = t.bahaya?'BAHAYA':'ALARM TERSIMPAN';
     const phrase = causePhrase(t);
     if (t.buzzerMuted) {
       desc = `${phrase}! Buzzer sudah dimatikan, tetapi status bahaya tetap aktif sampai gas dan api hilang.`;
@@ -1221,7 +1226,7 @@ function renderHero() {
           : null;
       }
     } else {
-      desc = `${phrase}! Buzzer berbunyi dan katup gas menutup otomatis.`;
+      desc=t.bahaya?`${phrase}! Buzzer berbunyi dan katup gas menutup otomatis.`:'Sensor tidak lagi memicu alarm. Periksa lokasi dan akui insiden untuk mematikan buzzer.';
       pillIcon = 'i-bell';
       pillText = role === 'operator' ? 'Buzzer berbunyi · tekan Matikan Buzzer' : 'Buzzer berbunyi · khusus operator';
       if (role === 'operator') {
@@ -1305,6 +1310,10 @@ function renderNotice() {
       actionLabel = 'Matikan Buzzer';
       actionType = 'mute';
     }
+    if(t.pendingAlarm&&!t.bahaya){
+      title='Insiden '+['','gas','api','gas dan api'][t.pendingAlarm]+' menunggu konfirmasi';
+      detail='Periksa lokasi. Matikan buzzer untuk mengakui alarm. Catatan insiden tetap tersimpan.';
+    }
   } else if (kind === 'danger-muted') {
     tone = 'amber';
     title = 'Buzzer dibisukan';
@@ -1321,7 +1330,7 @@ function renderNotice() {
     if (wifiSetupActive()) {
       tone = 'sky';
       title = 'Mode atur Wi-Fi sedang aktif';
-      detail = 'Sambungkan HP ke Wi-Fi LPG-Guard-Setup—halaman setup biasanya terbuka otomatis di http://lpg.guard (cadangan: http://192.168.4.1). Pilih Wi-Fi/hotspot HP 2,4 GHz, masukkan sandi dan KUNCI_ALAT, lalu simpan. ESP32 restart dan online otomatis.';
+      detail = 'Sambungkan HP ke Wi-Fi LPG-Guard-Setup dengan sandi hotspot dari Serial Monitor (kirim ?, 115200 baud). Halaman setup biasanya terbuka otomatis di http://lpg.guard (cadangan: http://192.168.4.1). Pilih Wi-Fi/hotspot HP 2,4 GHz, masukkan sandi Wi-Fi dan KUNCI_ALAT, lalu simpan. ESP32 restart dan online otomatis.';
       actionLabel = 'Lihat panduan Wi-Fi';
       actionType = 'wifi_guide';
     } else {
@@ -1345,7 +1354,7 @@ function renderNotice() {
   } else if (kind === 'never') {
     tone = 'sky';
     title = 'Menunggu perangkat terhubung';
-    detail = 'Nyalakan ESP32. Jika Wi-Fi belum diatur, sambungkan HP ke hotspot LPG-Guard-Setup—halaman setup terbuka otomatis di http://lpg.guard.';
+    detail = 'Nyalakan ESP32. Jika Wi-Fi belum diatur, sambungkan HP ke hotspot LPG-Guard-Setup (sandi dari Serial Monitor, kirim ?) — halaman setup terbuka otomatis di http://lpg.guard.';
     actionLabel = 'Lihat langkah koneksi';
     actionType = 'wifi_guide';
   }
@@ -1397,7 +1406,7 @@ function renderSummary() {
       setTile('tile-buzzer', '—', 'Tidak diketahui', 'stale');
       setTile('tile-valve', t.valveTutup ? 'TUTUP' : 'BUKA', 'Data terakhir', 'stale');
     } else {
-      if (t.bahaya && !t.buzzerMuted) setTile('tile-buzzer', 'BUNYI', 'Alarm aktif', 'danger');
+      if (t.pendingAlarm||t.bahaya && !t.buzzerMuted) setTile('tile-buzzer', 'BUNYI', 'Alarm aktif', 'danger');
       else if (t.bahaya && t.buzzerMuted) setTile('tile-buzzer', 'DIAM', 'Bahaya tetap aktif', 'warn');
       else if (t.buzzerNyala) setTile('tile-buzzer', 'TES', 'Uji 1,5 dtk', 'info');
       else setTile('tile-buzzer', 'SIAP', 'Tidak berbunyi', 'ok');
@@ -1549,7 +1558,7 @@ function renderSensors() {
       $('#gas-foot').textContent = `Pembacaan ${t.gas} ADC · baseline dihitung setelah pemanasan selesai.`;
       updateGauge('gas', { ratio: 0, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
     } else {
-      setTag($('#gas-badge'), t.adaGas ? 'Terdeteksi' : online ? 'Aman' : 'Data lama', t.adaGas ? 'coral' : online ? 'mint' : '');
+      setTag($('#gas-badge'), t.fault?'Periksa sinyal':t.adaGas ? 'Terdeteksi' : online ? 'Aman' : 'Data lama', t.adaGas ? 'coral' : online ? 'mint' : '');
       $('#gas-value').textContent = `${t.gasDelta >= 0 ? '+' : ''}${t.gasDelta}`;
       $('#gas-unit').textContent = 'ADC di atas baseline';
       updateGauge('gas', { ratio: gasRatio, thresholdRatio: gasThreshold, warnFrom: gasThreshold - 0.1 });
@@ -1896,7 +1905,7 @@ function renderValve() {
   if (!isOperator()) blocked = true;
   else if (!online) blocked = true;
   else if (pending || actionBusy) blocked = true;
-  else if (wantOpen && t.bahaya) blocked = true;
+  else if (wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)) blocked = true;
   btn.disabled = blocked;
 
   if (!isOperator()) {
@@ -1905,8 +1914,8 @@ function renderValve() {
     note.textContent = 'Kontrol dinonaktifkan sampai perangkat terhubung kembali.';
   } else if (pending) {
     note.textContent = 'Menunggu konfirmasi perangkat…';
-  } else if (wantOpen && t.bahaya) {
-    note.textContent = 'Katup tidak bisa dibuka saat gas atau api masih terdeteksi. Katup terbuka otomatis setelah kondisi aman.';
+  } else if (wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)) {
+    note.textContent = 'Katup tidak bisa dibuka saat gas atau api masih terdeteksi. Pada firmware 2.4 katup tetap tertutup sampai dibuka operator.';
   } else if (closed && t.valveManual) {
     note.textContent = 'Ditutup manual. Tekan Buka katup untuk mengalirkan gas lagi.';
   } else if (closed) {
@@ -2005,7 +2014,7 @@ function renderShortcuts() {
   $('#shortcut-valve-label').textContent = wantOpen ? 'Buka Katup' : 'Tutup Katup';
   valveBtn.dataset.cmd = wantOpen ? 'valve_open' : 'valve_close';
   valveBtn.dataset.label = wantOpen ? 'Buka katup' : 'Tutup katup';
-  valveBtn.disabled = !(op && online && t && !busy && !(wantOpen && t.bahaya));
+  valveBtn.disabled = !(op && online && t && !busy && !(wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)));
 
   $('#shortcut-test').disabled = !(op && online && t && !busy && !t.bahaya);
   $('#shortcut-wifi').disabled = false;
@@ -2038,7 +2047,13 @@ function renderFAB() {
 }
 
 /* ---------- Render: perangkat ---------- */
+let drawSettings;
+import('./settings.js').then(({mount})=>{
+  drawSettings=mount($('#guard-settings'),api);
+  if(state)drawSettings(state,isOperator());
+});
 function renderDevice() {
+  drawSettings?.(state,isOperator());
   const t = state.telemetry;
   const online = !!state.device?.online;
   const d = state.device;
@@ -2073,7 +2088,7 @@ function renderDevice() {
   $('#info-gas-enabled').textContent = t ? (t.gasEnabled ? 'Aktif' : 'Nonaktif') : '—';
   $('#info-gas-base').textContent = t && t.gasEnabled ? `${t.gasBaseline} ADC` : '—';
   $('#info-gas-margin').textContent = t ? `+${t.gasMargin} ADC` : '—';
-  $('#info-gas-hyst').textContent = t ? '30 ADC' : '—';
+  $('#info-gas-hyst').textContent = t ? (t.cfg?.[2]??30)+' ADC' : '—';
   $('#info-flame-enabled').textContent = t ? (t.flameEnabled ? 'Aktif · plug-and-play' : 'Menunggu sensor') : '—';
   $('#info-flame-threshold').textContent = t ? `${t.flameThreshold} ADC` : '—';
 
@@ -2081,8 +2096,8 @@ function renderDevice() {
   const calBtn = $('#calibrate-btn');
   const busy = actionBusy || !!pending;
   const baseOk = isOperator() && !!t && online && !busy;
-  testBtn.disabled = !(baseOk && !t.bahaya);
-  calBtn.disabled = !(baseOk && t.gasEnabled && !t.warmup && !t.bahaya);
+  testBtn.disabled = !(baseOk && !t.pendingAlarm && !t.bahaya);
+  calBtn.disabled = !(baseOk && t.gasEnabled && !t.warmup && !t.pendingAlarm && !t.bahaya);
 
   let testNote = '';
   if (!isOperator()) testNote = 'Kontrol pengujian khusus operator.';
@@ -2093,6 +2108,11 @@ function renderDevice() {
   else if (t.warmup) testNote = 'Tes buzzer tersedia. Kalibrasi gas menunggu pemanasan selesai.';
   else if (!t.gasEnabled) testNote = 'Tes buzzer tersedia. Sensor gas nonaktif sehingga kalibrasi tidak tersedia.';
   else testNote = 'Tes buzzer berbunyi tititititi 1,5 detik. Kalibrasi ulang mengatur baseline gas saat udara bersih.';
+  if(t?.cfg){
+    calBtn.disabled ||= !t.stable||t.fault||!t.valveManual||t.progress>0;
+    if(!calBtn.disabled)testNote='Kalibrasi memakai rerata 30 detik terakhir. Pastikan udara bersih.';
+    else if(!t.bahaya&&!t.warmup&&isOperator())testNote='Kalibrasi memerlukan sinyal stabil dan katup tertutup manual.';
+  }
   $('#test-note').textContent = testNote;
 
   if (pending) {
@@ -2122,11 +2142,11 @@ function renderDevice() {
   } else if (pending || actionBusy) {
     wifiDisabled = true;
     wifiNoteText = 'Menunggu perintah sebelumnya selesai.';
-  } else if (t.bahaya) {
+  } else if (t.bahaya || t.pendingAlarm) {
     wifiDisabled = true;
-    wifiNoteText = 'Mode atur Wi-Fi tidak bisa dibuka saat gas atau api masih terdeteksi.';
+    wifiNoteText = 'Mode atur Wi-Fi tidak bisa dibuka saat alarm masih aktif atau belum diakui.';
   } else {
-    wifiNoteText = 'ESP32 akan membuka hotspot LPG-Guard-Setup selama 5 menit lalu restart setelah Wi-Fi baru disimpan.';
+    wifiNoteText = 'ESP32 akan membuka hotspot LPG-Guard-Setup (sandi dari Serial Monitor, kirim ?) selama 5 menit lalu restart setelah Wi-Fi baru disimpan.';
   }
   wifiBtn.disabled = wifiDisabled;
   wifiNote.textContent = wifiNoteText;
@@ -2223,6 +2243,29 @@ function incidentDuration(inc) {
   return Math.max(0, Date.parse(state?.time || new Date().toISOString()) - Date.parse(inc.startedAt));
 }
 
+function mergedIncidents() {
+  if (!Array.isArray(allIncidents)) return state?.incidents || [];
+  const map = new Map(allIncidents.map((i) => [i.id, i]));
+  for (const inc of state?.incidents || []) map.set(inc.id, inc);
+  return [...map.values()].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
+
+async function loadAllIncidents() {
+  if (allIncidentsLoading) return allIncidentsLoading;
+  allIncidentsLoading = api('/api/incidents?limit=500')
+    .then((res) => {
+      allIncidents = Array.isArray(res.incidents) ? res.incidents : [];
+      return allIncidents;
+    })
+    .catch(() => allIncidents)
+    .finally(() => {
+      allIncidentsLoading = null;
+    });
+  const result = await allIncidentsLoading;
+  if (activeTab === 'riwayat') renderHistory();
+  return result;
+}
+
 function incidentCardHtml(inc) {
   const active = !inc.endedAt;
   const causes = inc.causes || [];
@@ -2230,21 +2273,25 @@ function incidentCardHtml(inc) {
   tags.push(`<span class="tag ${active ? 'tag-coral' : 'tag-mint'}">${active ? 'Berlangsung' : 'Selesai'}</span>`);
   if (causes.includes('gas')) tags.push('<span class="tag tag-sky">Gas</span>');
   if (causes.includes('api')) tags.push('<span class="tag tag-coral">Api</span>');
+  if (inc.recovered) tags.push('<span class="tag tag-amber">Diterima setelah pemicu hilang</span>');
+  else if (inc.source === 'offline') tags.push('<span class="tag tag-amber">Sinkron offline</span>');
+  if (inc.buzzerLatched && !inc.acknowledgedAt) tags.push('<span class="tag tag-amber">Buzzer belum diakui</span>');
   if (inc.mutedDuring) tags.push('<span class="tag tag-amber">Buzzer dimatikan</span>');
   if (inc.closedByReboot) tags.push('<span class="tag tag-amber">Perangkat restart</span>');
   const subParts = [formatDurationMs(incidentDuration(inc))];
   if (inc.peakGasDelta > 0) subParts.push(`puncak gas +${inc.peakGasDelta} ADC`);
   if (causes.includes('api')) subParts.push(`api terendah ${inc.minApi} ADC`);
+  if(inc.recovered)subParts.splice(0,subParts.length,"Waktu penerimaan · durasi dan puncak tidak tersedia");
   return `<button type="button" class="incident-card${active ? ' is-active' : ''}" data-incident-id="${esc(inc.id)}"><span class="date-block"><strong>${esc(formatDayNum(inc.startedAt))}</strong><small>${esc(formatMonthShort(inc.startedAt))}</small></span><span class="incident-info"><span class="incident-title">${esc(incidentTitle(causes))}</span><span class="incident-sub">${esc(subParts.join(' · '))}</span><span class="incident-tags">${tags.join('')}</span></span><time class="incident-time">${esc(formatTimeShort(inc.startedAt))}</time><svg class="incident-chevron"><use href="#i-chevron-right"/></svg></button>`;
 }
 
 function renderHistory() {
   const events = state?.events || [];
-  const incidents = state?.incidents || [];
+  const incidents = mergedIncidents();
   const countEvents = $('#count-events');
   const countIncidents = $('#count-incidents');
   if (countEvents) countEvents.textContent = String(events.length);
-  if (countIncidents) countIncidents.textContent = String(incidents.length);
+  if (countIncidents) countIncidents.textContent = String(allIncidents ? incidents.length : (state?.summary?.totalIncidents ?? incidents.length));
 
   $$('#history-tabs [data-history-view]').forEach((btn) => {
     const on = btn.dataset.historyView === historyView;
@@ -2272,6 +2319,7 @@ function renderHistory() {
 
   const incList = $('#incident-list');
   if (historyView === 'incidents') {
+    if (!Array.isArray(allIncidents)) loadAllIncidents();
     const items = incidents.filter((inc) => inTimeRange(inc.startedAt, incidentTime));
     if (!items.length) {
       incList.innerHTML = `<div class="empty-state"><span class="eyebrow-ico tone-mint"><svg><use href="#i-shield"/></svg></span><strong>Belum ada insiden</strong><span>Insiden tercatat otomatis saat gas atau api terdeteksi.</span></div>`;
@@ -2312,7 +2360,7 @@ function updateAges() {
   const summarySub = $('#summary-sub');
   if (summarySub) {
     summarySub.textContent = state.telemetry
-      ? `Data masuk ${ageText(age)} · kirim tiap ±1 dtk`
+      ? `Data masuk ${ageText(age)} · kirim tiap ±${(state.telemetry.cfg?.[13]??1000)/1000} dtk`
       : 'Menunggu data perangkat';
   }
   const infoLast = $('#info-last');
@@ -2328,6 +2376,7 @@ function updateAges() {
 /* ---------- Aksi perintah ---------- */
 async function sendCommand(cmd, label) {
   if (actionBusy || !state) return;
+  if(cmd==='calibrate'&&!confirm('Pastikan udara bersih, tanpa paparan gas atau asap. Simpan baseline baru?'))return;
   if (state.command?.pending) {
     toast('Masih ada perintah yang menunggu konfirmasi perangkat.', 'info');
     return;
@@ -2370,7 +2419,7 @@ function canWifiSetup() {
   const t = state?.telemetry;
   const pending = state.command?.pending;
   return Boolean(
-    isOperator() && state && !state.demo && state.device?.online && t && !t.bahaya && !pending && !actionBusy,
+    isOperator() && state && !state.demo && state.device?.online && t && !t.pendingAlarm && !t.bahaya && !pending && !actionBusy,
   );
 }
 
@@ -2441,12 +2490,12 @@ function quickActions() {
     tone: 'tone-amber',
     sub: !online
       ? 'Perangkat terputus'
-      : wantOpen && t.bahaya
+      : wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable)
         ? 'Tidak bisa dibuka saat bahaya aktif'
         : wantOpen
           ? 'Buka aliran gas manual'
           : 'Tutup aliran gas manual',
-    disabled: !(op && online && t && !busy && !(wantOpen && t.bahaya)),
+    disabled: !(op && online && t && !busy && !(wantOpen && (t.bahaya||t.pendingAlarm||t.cfg&&!t.stable))),
   });
 
   out.push({
@@ -2472,7 +2521,7 @@ function quickActions() {
         : t?.bahaya
           ? 'Tidak tersedia saat bahaya'
           : 'Atur ulang baseline saat udara bersih',
-    disabled: !(op && online && t && t.gasEnabled && !t.warmup && !t.bahaya && !busy),
+    disabled: !(op && online && t && t.gasEnabled && !t.warmup && !t.pendingAlarm && !t.bahaya && !busy),
   });
 
   out.push({
@@ -2511,13 +2560,13 @@ function renderSheet() {
   } else if (sheetKind === 'wifi') {
     html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Ganti Wi-Fi ESP32?</h2><p class="sheet-sub">ESP32 akan offline sementara lalu membuka hotspot pengaturan.</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
     html += `<ol class="sheet-steps">
-      <li><span class="step-num">1</span><div>Setelah dikonfirmasi, ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span> (tanpa sandi) selama 5 menit.</div></li>
-      <li><span class="step-num">2</span><div>Sambungkan HP ke hotspot itu—halaman setup biasanya terbuka otomatis di <span class="code-inline">http://lpg.guard</span> (cadangan <span class="code-inline">192.168.4.1</span>). Jika HP memakai data seluler, matikan sementara agar halaman terbuka.</div></li>
-      <li><span class="step-num">3</span><div>Pilih Wi-Fi rumah / <strong>hotspot HP 2,4 GHz</strong>, masukkan sandi, dan tempel <span class="code-inline">KUNCI_ALAT</span> dari Render.</div></li>
-      <li><span class="step-num">4</span><div>Untuk server lokal isi alamat <span class="code-inline">http://IP-LAPTOP:8787</span>; untuk Render biarkan <span class="code-inline">https://lpg-guard.onrender.com</span>. Lalu simpan.</div></li>
+      <li><span class="step-num">1</span><div>Setelah dikonfirmasi, ESP32 membuka hotspot <span class="code-inline">LPG-Guard-Setup</span> (sandi hotspot tampil di Serial Monitor dengan kirim <span class="code-inline">?</span>) selama 5 menit.</div></li>
+      <li><span class="step-num">2</span><div>Sambungkan HP ke hotspot itu dengan sandi tersebut—halaman setup biasanya terbuka otomatis di <span class="code-inline">http://lpg.guard</span> (cadangan <span class="code-inline">192.168.4.1</span>). Jika HP memakai data seluler, matikan sementara agar halaman terbuka.</div></li>
+      <li><span class="step-num">3</span><div>Pilih Wi-Fi rumah / <strong>hotspot HP 2,4 GHz</strong>, masukkan sandi Wi-Fi, dan tempel <span class="code-inline">KUNCI_ALAT</span> dari Render.</div></li>
+      <li><span class="step-num">4</span><div>Biarkan alamat server <span class="code-inline">https://lpg-guard.onrender.com</span> (atau alamat yang sudah terpasang di perangkat). Lalu simpan.</div></li>
       <li><span class="step-num">5</span><div>ESP32 restart otomatis dan kembali online di dashboard. Wi-Fi lama otomatis disimpan sebagai cadangan.</div></li>
     </ol>
-    <p class="sheet-note">Tidak bisa dibuka saat bahaya aktif. Jika Wi-Fi utama gagal, ESP32 mencoba Wi-Fi cadangan lalu membuka hotspot lagi saat dinyalakan atau setelah kunci ditolak server.</p>
+    <p class="sheet-note">Tidak bisa dibuka saat bahaya/alarm aktif. Jika Wi-Fi utama gagal, ESP32 mencoba Wi-Fi cadangan lalu membuka hotspot lagi saat dinyalakan atau setelah kunci ditolak server.</p>
     <div class="sheet-buttons"><button type="button" class="btn btn-ghost" data-sheet-close>Batal</button><button type="button" class="btn btn-accent" data-sheet-action="confirm_wifi">Mulai mode setup</button></div>`;
   } else if (sheetKind === 'notifications') {
     const events = (state?.events || []).slice(0, 14);
@@ -2529,26 +2578,32 @@ function renderSheet() {
     }
     html += `<div class="sheet-buttons"><button type="button" class="btn btn-ghost" data-sheet-action="share"><svg><use href="#i-share"/></svg><span>Bagikan status</span></button><button type="button" class="btn btn-accent" data-sheet-action="history">Semua riwayat</button></div>`;
   } else if (sheetKind === 'incident') {
-    const inc = (state?.incidents || []).find((i) => i.id === sheetPayload);
+    const inc = mergedIncidents().find((i) => i.id === sheetPayload);
     if (!inc) {
       html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">Insiden tidak ditemukan</h2></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
     } else {
       const active = !inc.endedAt;
       const causes = inc.causes || [];
       const rows = [
-        ['Mulai', formatDateTime(inc.startedAt)],
-        ['Selesai', inc.endedAt ? formatDateTime(inc.endedAt) : 'Masih berlangsung'],
-        ['Durasi', formatDurationMs(incidentDuration(inc))],
-        ['Pemicu', causes.map((c) => (c === 'gas' ? 'Gas' : 'Api')).join(' + ') || '—'],
-        ['Puncak gas', `${inc.peakGas} ADC (+${inc.peakGasDelta} dari baseline)`],
-        ['Api terendah', `${inc.minApi} ADC`],
-        ['Buzzer dimatikan', inc.mutedDuring ? 'Ya' : 'Tidak'],
-        ['Katup menutup', inc.valveClosed ? 'Ya' : 'Tidak'],
+        ['ID insiden', inc.id || '-'],
+        ['Perangkat', inc.deviceId || state.device?.id || '-'],
+        ['Mulai (WIB)', formatDateTime(inc.startedAt)],
+        ['Selesai (WIB)', inc.endedAt ? formatDateTime(inc.endedAt) : 'Masih berlangsung'],
+        ['Durasi', inc.recovered ? 'Tidak tersedia (sinkron offline)' : formatDurationMs(incidentDuration(inc))],
+        ['Pemicu', causes.map((c) => (c === 'gas' ? 'Gas' : 'Api')).join(' + ') || '-'],
+        ['Gas terdeteksi', inc.gasDetected || causes.includes('gas') ? 'Ya' : 'Tidak'],
+        ['Api terdeteksi', inc.apiDetected || causes.includes('api') ? 'Ya' : 'Tidak'],
+        ['Puncak gas', inc.recovered ? 'Tidak tersedia' : `${inc.peakGas} ADC (+${inc.peakGasDelta} dari baseline)`],
+        ['Api terendah', inc.recovered ? 'Tidak tersedia' : `${inc.minApi} ADC`],
+        ['Buzzer', inc.buzzerLatched && !inc.acknowledgedAt ? 'Terkunci, menunggu pengakuan' : inc.mutedDuring ? 'Dimatikan' : inc.acknowledgedAt ? 'Diakui' : 'Aktif'],
+        ['Diakui / dimatikan', inc.acknowledgedAt ? `${formatDateTime(inc.acknowledgedAt)}${inc.acknowledgedBy ? ` · ${inc.acknowledgedBy}` : ''}` : inc.buzzerLatched ? 'Belum diakui' : '-'],
+        ['Perintah katup', inc.valveClosed ? 'Tertutup' : 'Tidak tercatat tertutup'],
+        ['Sumber', inc.source === 'offline' ? (inc.estimatedTime || inc.recovered ? 'Antrean offline (waktu perkiraan)' : 'Antrean offline (waktu perangkat)') : 'Sensor perangkat'],
       ];
       if (inc.closedByReboot) rows.push(['Catatan', 'Ditutup karena perangkat restart']);
       html += `<div class="sheet-head"><div><h2 class="sheet-title" id="sheet-title">${esc(incidentTitle(causes))}</h2><p class="sheet-sub">${esc(state.device.location || 'Rumah Idaman')} · ${esc(inc.id)}</p></div><button type="button" class="sheet-close" data-sheet-close aria-label="Tutup"><svg><use href="#i-x"/></svg></button></div>`;
       html += `<div class="sheet-info-list">${rows.map(([k, v]) => `<div class="sheet-info-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>`;
-      html += `<p class="sheet-note">${active ? 'Insiden masih berlangsung. Data di atas diperbarui otomatis.' : 'Alarm sudah pulih otomatis. Tidak diperlukan reset manual.'}</p>`;
+      html += `<p class="sheet-note">${active ? 'Insiden masih berlangsung. Data di atas diperbarui otomatis. Catatan: perintah relay bukan umpan balik posisi mekanis katup.' : inc.buzzerLatched && !inc.acknowledgedAt ? 'Sensor sudah aman, tetapi buzzer masih terkunci menunggu pengakuan operator. Katup tetap tertutup sampai dibuka manual.' : 'Sensor sudah pulih dan insiden tersimpan. Pada firmware 2.4 katup tetap tertutup sampai dibuka operator.'}</p>`;
       html += '<div class="sheet-buttons"><button type="button" class="btn btn-ghost" data-sheet-close>Tutup</button></div>';
     }
   }
@@ -2632,7 +2687,10 @@ function switchTab(tab) {
     page.classList.toggle('is-active', on);
   });
   requestAnimationFrame(() => positionDockGlider());
-  if (tab === 'riwayat') renderHistory();
+  if (tab === 'riwayat') {
+    renderHistory();
+    if (historyView === 'incidents') loadAllIncidents();
+  }
   if (tab === 'perangkat') renderDevice();
   if (tab === 'info') {
     renderInfoPage();
@@ -2678,24 +2736,34 @@ function exportEvents() {
   toast(`Riwayat kejadian diunduh (${events.length} baris).`, 'success');
 }
 
-function exportIncidents() {
-  const incidents = state?.incidents || [];
+async function exportIncidents() {
+  await loadAllIncidents();
+  const incidents = mergedIncidents();
   if (!incidents.length) {
     toast('Belum ada insiden untuk diekspor.', 'info');
     return;
   }
-  const rows = ['mulai_wib,selesai_wib,durasi_dtk,pemicu,puncak_gas_adc,puncak_delta_adc,api_terendah_adc,buzzer_dimatikan,katup_menutup,restart'];
+  const rows = ['id,device_id,mulai_wib,selesai_wib,durasi_dtk,status,pemicu,gas_terdeteksi,api_terdeteksi,puncak_gas_adc,puncak_delta_adc,api_terendah_adc,buzzer_dimatikan,buzzer_terkunci,diakui_wib,diakui_oleh,sumber,katup_menutup,restart'];
   for (const inc of incidents.slice().reverse()) {
-    const dur = Math.round(incidentDuration(inc) / 1000);
+    const dur = inc.recovered ? '' : Math.round(incidentDuration(inc) / 1000);
     rows.push([
+      inc.id,
+      inc.deviceId || state?.device?.id || '',
       wibDateTime(inc.startedAt),
       inc.endedAt ? wibDateTime(inc.endedAt) : 'berlangsung',
       dur,
+      inc.endedAt ? 'selesai' : 'aktif',
       (inc.causes || []).join('+'),
-      inc.peakGas,
-      inc.peakGasDelta,
-      inc.minApi,
+      inc.gasDetected || (inc.causes || []).includes('gas') ? 'ya' : 'tidak',
+      inc.apiDetected || (inc.causes || []).includes('api') ? 'ya' : 'tidak',
+      inc.recovered ? '' : inc.peakGas,
+      inc.recovered ? '' : inc.peakGasDelta,
+      inc.recovered ? '' : inc.minApi,
       inc.mutedDuring ? 'ya' : 'tidak',
+      inc.buzzerLatched && !inc.acknowledgedAt ? 'ya' : 'tidak',
+      inc.acknowledgedAt ? wibDateTime(inc.acknowledgedAt) : '',
+      inc.acknowledgedBy || '',
+      inc.source === 'offline' ? 'antrean_offline' : inc.recovered ? 'sinkron_offline' : 'sensor',
       inc.valveClosed ? 'ya' : 'tidak',
       inc.closedByReboot ? 'ya' : 'tidak',
     ].map(csvCell).join(','));
@@ -2951,6 +3019,7 @@ $('#history-tabs').addEventListener('click', (event) => {
   if (!btn) return;
   historyView = btn.dataset.historyView;
   renderHistory();
+  if (historyView === 'incidents') loadAllIncidents();
 });
 
 $('#history-filters').addEventListener('click', (event) => {

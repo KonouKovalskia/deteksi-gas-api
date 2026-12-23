@@ -1,3 +1,6 @@
+import {inspect} from './update.js';
+import {DEFAULT_OTA_PUBLIC_KEY} from './ota-public.js';
+import {createCloud} from './cloud.js';
 import http from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -92,6 +95,7 @@ export function createApp({
   env = {},
   demo = false,
   dataDir = null,
+  cloud = null,
   now = Date.now,
   autoSim = true,
   simIntervalMs = 800,
@@ -131,7 +135,9 @@ export function createApp({
   }
 
   const push = createPush({ dataDir: demo ? null : dataDir, env, demo });
+  let release;
   const store = new Store({ demo, filePath, now, location, deviceId, onlineMs, commandTtlMs });
+  store.cloud = cloud;
   store.notify = (event) => {
     push.sendEvent(event, location, deviceId).catch((err) => console.error('Push gagal:', err?.message || err));
   };
@@ -317,6 +323,13 @@ export function createApp({
       return sendJson(res, 200, store.snapshot());
     }
 
+    if (route === '/incidents' && method === 'GET') {
+      const limitParam = Number(url.searchParams.get('limit') || 500);
+      const limit = Number.isFinite(limitParam) ? Math.max(1, Math.min(500, Math.floor(limitParam))) : 500;
+      const incidents = store.allIncidents().slice(0, limit);
+      return sendJson(res, 200, { incidents, total: store.incidents.length });
+    }
+
     if (route === '/samples' && method === 'GET') {
       const range = url.searchParams.get('range') || '5m';
       if (!(range in RANGES)) fail(400, 'Rentang waktu tidak dikenal.');
@@ -327,10 +340,24 @@ export function createApp({
       return openStream(req, res, session);
     }
 
+    if(route==='/firmware' && method==='POST'){
+      if(session.role!=='operator')fail(403,'Khusus operator.');
+      if(req.headers['content-type']!=='application/octet-stream')fail(415,'Gunakan paket .lpg');
+      const chunks=[];let size=0;
+      for await(const part of req){
+        if((size+=part.length)>3145728)fail(413,'Paket terlalu besar.');
+        chunks.push(part);
+      }
+      const bytes=Buffer.concat(chunks),build=inspect(bytes,env.OTA_PUBLIC_KEY||DEFAULT_OTA_PUBLIC_KEY);
+      const pending=store.submitCommand('ota',session.name,{build});
+      release={bytes,build,until:now()+300000};
+      return sendJson(res,202,{build,command:pending});
+    }
     if (route === '/command' && method === 'POST') {
       if (session.role !== 'operator') fail(403, 'Hanya operator yang dapat mengirim perintah.');
       const body = await readJson(req);
-      const pending = store.submitCommand(body.cmd, session.name);
+      if(body.cmd==='ota')fail(400,'Unggah paket bertanda tangan.');
+      const pending = store.submitCommand(body.cmd, session.name,body);
       return sendJson(res, 202, { ok: true, command: pending });
     }
 
@@ -399,9 +426,20 @@ export function createApp({
 
     try {
       if (pathname === '/healthz' && method === 'GET') {
-        return sendJson(res, 200, { ok: true, mode: demo ? 'demo' : 'live', time: iso(now()) });
+        return sendJson(res, 200, {
+          ok: true,
+          mode: demo ? 'demo' : 'live',
+          persistence: store.cloudReady ? 'postgres' : store.filePath ? 'file' : 'memory',
+          time: iso(now()),
+        });
       }
 
+      if(pathname==='/api/image' && method==='GET'){
+        if(!safeEqual(req.headers['x-kunci-alat']||'',key)||demo)fail(401,'Akses ditolak.');
+        if(!release||now()>=release.until||url.searchParams.get('build')!==String(release.build))fail(404,'Paket tidak tersedia.');
+        res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store','Content-Length':release.bytes.length});
+        return res.end(release.bytes);
+      }
       if (pathname === '/api/alat') {
         if (method !== 'POST') fail(405, 'Metode tidak didukung.');
         const given = req.headers['x-kunci-alat'];
@@ -461,6 +499,7 @@ export function createApp({
     }
     streams.clear();
     store.close();
+    await store.closeCloud().catch(() => {});
     if (server.listening) {
       await new Promise((resolveClose) => {
         server.close(resolveClose);
@@ -487,7 +526,9 @@ export async function start() {
       app = createApp({ env, demo: true });
     } else {
       const dataDir = resolve(HERE, '..', env.DATA_DIR || 'state');
-      app = createApp({ env, demo: false, dataDir });
+      const cloud = createCloud(env);
+      app = createApp({ env, demo: false, dataDir, cloud });
+      if (cloud) await app.store.loadCloud();
     }
   } catch (err) {
     console.error('Gagal memulai LPG Guard:', err.message);
