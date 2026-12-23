@@ -1,3 +1,5 @@
+> **Versi 2.4** Ikuti [MULAI.md](MULAI.md) untuk instalasi, keamanan, ambang dan perilaku alarm baru. Bagian berikut mendokumentasikan versi lama 2.3.
+
 # LPG Guard
 
 Sistem deteksi dini gas dan api berbasis ESP32 untuk tugas Pemrograman Platform IoT. Sensor gas MQ-2 dan sensor api KY-026 (plug-and-play) dibaca langsung oleh ESP32; saat bahaya, buzzer berbunyi cepat *tititititi* untuk gas dan panjang *tiiitt tiiitt* untuk api, relay menutup katup gas, dan dashboard web menampilkan peringatan dengan gauge speedometer serta notifikasi push ke HP Android/iPhone.

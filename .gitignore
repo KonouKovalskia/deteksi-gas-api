@@ -4,3 +4,6 @@ backend/state/
 backend/.env
 .env.local
 *.log
+*.pem
+*.lpg
+out/
