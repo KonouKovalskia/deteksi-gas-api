@@ -250,7 +250,7 @@ test('alur utama: gas bahaya, matikan buzzer, lalu pulih otomatis tanpa reset', 
     assert.equal(state.telemetry.bahaya, true);
     assert.equal(state.telemetry.valveTutup, true);
     assert.ok(state.events.some((e) => e.title === 'Gas terdeteksi' && e.level === 'danger'));
-    assert.ok(state.events.some((e) => e.title === 'Katup ditutup otomatis'));
+    assert.ok(state.events.some((e) => e.title === 'Perintah tutup otomatis'));
 
     // Operator menekan Matikan Buzzer.
     const muteRes = await command(ctx.base, cookie, 'mute');
@@ -304,7 +304,7 @@ test('alur utama: gas bahaya, matikan buzzer, lalu pulih otomatis tanpa reset', 
     assert.equal(state.telemetry.valveTutup, false);
     assert.equal(state.telemetry.buzzerNyala, false);
     assert.ok(state.events.some((e) => e.title === 'Kondisi aman kembali' && e.level === 'ok'));
-    assert.ok(state.events.some((e) => e.title === 'Katup dibuka otomatis'));
+    assert.ok(state.events.some((e) => e.title === 'Perintah buka tanpa konfirmasi operator'));
     assert.ok(!state.events.some((e) => e.title.toLowerCase().includes('reset')));
 
     // Kejadian baru => buzzer kembali siap dan berbunyi lagi (tidak terkunci).
@@ -334,7 +334,7 @@ test('katup: tutup manual, buka lagi, dan tidak bisa dibuka saat bahaya', async 
     assert.equal(state.telemetry.valveTutup, true);
     assert.equal(state.telemetry.valveManual, true);
     assert.equal(state.telemetry.bahaya, false);
-    assert.ok(state.events.some((e) => e.title === 'Katup ditutup manual'));
+    assert.ok(state.events.some((e) => e.title === 'Perintah tutup manual'));
 
     const alreadyClosed = await command(ctx.base, cookie, 'valve_close');
     assert.equal(alreadyClosed.status, 409);
@@ -583,11 +583,81 @@ test('mode demo: skenario gas, mute, normal, dan hak akses', async () => {
     state = await getState(ctx.base, operator);
     assert.equal(state.telemetry.bahaya, false);
     assert.equal(state.telemetry.buzzerMuted, false);
-    assert.equal(state.telemetry.valveTutup, false);
+    assert.equal(state.telemetry.valveTutup, true);
     assert.equal(state.device.online, true);
+    assert.equal((await command(ctx.base, operator, 'valve_open')).status, 202);
+    sim.step();
+    sim.step();
+    state = await getState(ctx.base, operator);
+    assert.equal(state.telemetry.valveTutup, false);
+    assert.equal(state.command.last.ok, true);
   } finally {
     await ctx.app.close();
   }
+});
+
+test('v2.4.1: buka hanya oleh operator saat siap, tanpa mengabaikan alarm yang dibisukan', async () => {
+  const { app, base } = await startApp();
+  try {
+    const op = await login(base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const viewer = await login(base, 'pemantau', ENV.LIVE_VIEWER_PASSWORD);
+    const frame = { ...enhanced(), build: 2401, flameEnabled: true };
+    await postFrame(base, frame);
+    assert.equal((await command(base, viewer, 'valve_open')).status, 403);
+    for (const patch of [
+      { adaGas: true, bahaya: true, buzzerMuted: true },
+      { adaApi: true, bahaya: true, buzzerMuted: true },
+      { adaGas: true, adaApi: true, bahaya: true, pendingAlarm: 3 },
+      { pendingAlarm: 1 }, { pendingAlarm: 2 }, { stable: false }, { fault: true },
+      { progress: 5 }, { warmup: true }, { gasEnabled: false }, { relayNyala: true },
+      { api: 1400 }, { gas: 312, gasDelta: 172 }
+    ]) {
+      assert.equal((await postFrame(base, { ...frame, ...patch })).status, 200);
+      assert.equal((await command(base, op, 'valve_open')).status, 409, JSON.stringify(patch));
+    }
+    await postFrame(base, frame);
+    const open = await command(base, op, 'valve_open');
+    assert.equal(open.status, 202);
+    const { id } = (await open.json()).command;
+    const poll = await postFrame(base, frame);
+    assert.equal((await poll.json()).cmd, 'valve_open');
+    await postFrame(base, { ...frame, valveTutup: false, valveManual: false, relayNyala: true, cmdId: id });
+    const state = await getState(base, op);
+    assert.equal(state.command.last.ok, true);
+    assert.ok(state.events.some(e => e.title === 'Perintah buka manual' && /operator/.test(e.detail)));
+  } finally { await app.close(); }
+});
+
+test('batalkan buka bila kondisi berubah sebelum ESP32 mengambil perintah', async () => {
+  const { app, base, advance } = await startApp();
+  try {
+    const op = await login(base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    const frame = { ...enhanced(), build: 2401, uptime: 50 };
+    for (const patch of [{ bahaya: true, adaGas: true }, { stable: false }, { uptime: 1 }, { pendingAlarm: 2 }, {}]) {
+      await postFrame(base, frame);
+      assert.equal((await command(base, op, 'valve_open')).status, 202);
+      if (!Object.keys(patch).length) advance(8001);
+      const poll = await postFrame(base, { ...frame, ...patch });
+      assert.ok(!(await poll.json()).cmd);
+      const state = await getState(base, op);
+      assert.equal(state.command.last.ok, false);
+      assert.equal(state.command.pending, null);
+      assert.ok(!(await (await postFrame(base, frame)).json()).cmd);
+    }
+  } finally { await app.close(); }
+});
+
+test('konfirmasi buka tanpa relay ON atau tanpa cmdOk tidak dianggap berhasil', async () => {
+  const { app, base } = await startApp();
+  try {
+    const op = await login(base, 'operator', ENV.LIVE_OPERATOR_PASSWORD);
+    for (const patch of [{}, { valveTutup: false, valveManual: false, relayNyala: true, cmdOk: undefined }]) {
+      await postFrame(base, enhanced());
+      const { command: request } = await (await command(base, op, 'valve_open')).json();
+      await postFrame(base, { ...enhanced(), ...patch, cmdId: request.id });
+      assert.equal((await getState(base, op)).command.last.ok, false);
+    }
+  } finally { await app.close(); }
 });
 
 test('insiden tercatat lengkap: pemicu, puncak ADC, mute, katup, dan durasi', async () => {
