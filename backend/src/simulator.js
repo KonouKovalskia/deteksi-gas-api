@@ -8,7 +8,7 @@ export function createDemoSimulator(store, { auto = true, intervalMs = 800 } = {
   let apiActive = false;
   let apiClearSince = 0;
   let muted = false;
-  let valveManual = false;
+  let valveManual = true;
   let testUntil = 0;
   let gasBaseline = 900;
   let ackId = 0;
@@ -94,7 +94,8 @@ export function createDemoSimulator(store, { auto = true, intervalMs = 800 } = {
     const danger = gasActive || apiActive;
     if (!danger) muted = false;
 
-    const valveTutup = danger || valveManual;
+    if (danger) valveManual = true;
+    const valveTutup = valveManual;
     const buzzerNyala = (danger && !muted) || (!danger && now < testUntil);
 
     const frame = {
