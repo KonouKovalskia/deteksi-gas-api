@@ -779,7 +779,7 @@ const DEFAULT_SUBMIT_HTML = '<span>Masuk ke panel</span><svg><use href="#i-arrow
 function syncLoginRole(username) {
   const value = String(username || '').trim().toLowerCase();
   $$('[data-login-role]').forEach((btn) => {
-    const on = btn.dataset.loginRole === value;
+    const on = btn.dataset.loginRole === (['fijar', 'faiz', 'abdul'].includes(value) ? 'operator' : value);
     btn.classList.toggle('is-active', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
@@ -814,7 +814,32 @@ function handleSessionLost() {
   showLogin();
   toast('Sesi berakhir. Silakan masuk kembali.', 'info');
 }
+function clearTeamSecret() {
+  $('#team-secret').textContent = '';
+  $('#team-result').hidden = true;
+}
+$('#team-dismiss').addEventListener('click', clearTeamSecret);
+const issueButtons = $$('[data-issue]');
+issueButtons.forEach(button => button.addEventListener('click', async () => {
+  const name = button.dataset.issue;
+  if (session?.name !== 'operator' || !confirm('Buat sandi baru untuk ' + name + '? Sandi dan sesi lamanya akan dinonaktifkan.')) return;
+  const owner = session;
+  clearTeamSecret();
+  issueButtons.forEach(b => b.disabled = true);
+  try {
+    const result = await api('/api/team/issue', {method:'POST', body:{name}});
+    if (session !== owner || activeTab !== 'info') return;
+    $('#team-secret').textContent = result.name + ' · ' + result.secret;
+    $('#team-result').hidden = false;
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    issueButtons.forEach(b => b.disabled = false);
+  }
+}));
+
 function showLogin() {
+  clearTeamSecret();
   session = null;
   state = null;
   allIncidents = null;
@@ -2317,6 +2342,7 @@ function renderInfoPage() {
   const t = state?.telemetry;
   const name = session?.name || '—';
   $('#profile-avatar').textContent = name.slice(0, 1).toUpperCase();
+  $('#team-panel').hidden = state.demo || name !== 'operator';
   $('#profile-name').textContent = name;
   $('#profile-role').textContent = isOperator() ? 'Operator' : 'Pemantau';
   $('#profile-device').textContent = `Perangkat: ${state?.device?.id || meta?.deviceId || '—'} · ${meta?.location || state?.device?.location || 'Rumah Idaman'}`;
@@ -2825,6 +2851,7 @@ function positionDockGlider(immediate = false) {
 }
 
 function switchTab(tab) {
+  if (tab !== 'info') clearTeamSecret();
   if (!TABS.includes(tab)) return;
   activeTab = tab;
   $$('.rail-item, .dock-item').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.tab === tab));

@@ -96,7 +96,7 @@
         <div class="login-card-head">
           <span class="eyebrow"><span class="eyebrow-ico tone-mint"><svg><use href="#i-lock"/></svg></span> LPG Guard</span>
           <h2>Masuk</h2>
-          <p class="login-note">Pilih peran dan masukkan kata sandi.</p>
+          <p class="login-note">Masuk dengan nama pengguna dan kata sandi Anda.</p>
         </div>
         <div id="login-demo" class="demo-box" hidden>
           <strong>Mode demo lokal</strong>
@@ -119,8 +119,12 @@
         <label class="field-label" for="login-username">Nama pengguna</label>
         <div class="pill-field">
           <svg><use href="#i-user"/></svg>
-          <input id="login-username" name="username" value="operator" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Nama pengguna" required>
+          <input id="login-username" list="operator-names" name="username" value="operator" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Nama pengguna" required>
         </div>
+        <datalist id="operator-names">
+          <option value="operator"></option><option value="fijar"></option>
+          <option value="faiz"></option><option value="abdul"></option>
+        </datalist>
         <label class="field-label" for="login-password">Kata sandi</label>
         <div class="pill-field pill-field-password">
           <svg><use href="#i-lock"/></svg>
@@ -753,6 +757,21 @@
                     </div>
                   </div>
                   <button type="button" class="btn btn-ghost btn-block" id="logout-btn-info"><svg><use href="#i-logout"/></svg><span>Keluar dari panel</span></button>
+                </article>
+
+                <article class="card" id="team-panel" hidden>
+                  <h2>Akun tim</h2>
+                  <p>Buat sandi untuk mengaktifkan akun operator. Sandi baru menggantikan yang lama dan mengakhiri sesi akun tersebut.</p>
+                  <div class="demo-accounts">
+                    <button class="btn btn-ghost btn-sm" type="button" data-issue="fijar">Fijar</button>
+                    <button class="btn btn-ghost btn-sm" type="button" data-issue="faiz">Faiz</button>
+                    <button class="btn btn-ghost btn-sm" type="button" data-issue="abdul">Abdul</button>
+                  </div>
+                  <div id="team-result" hidden>
+                    <p>Simpan sandi ini sekarang. Setelah ditutup, sandi tidak bisa ditampilkan lagi.</p>
+                    <p><code id="team-secret" style="overflow-wrap:anywhere;user-select:all"></code></p>
+                    <button class="btn btn-ghost btn-sm" type="button" id="team-dismiss">Tutup</button>
+                  </div>
                 </article>
 
                 <article class="card appearance-card">
