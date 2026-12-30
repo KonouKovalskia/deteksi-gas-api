@@ -128,6 +128,12 @@ export function createApp({
   const accounts = new Map([['operator', { role: 'operator', password: operator }]]);
   if (viewer) accounts.set('pemantau', { role: 'viewer', password: viewer });
 
+  // Stable database IDs, isolated from telemetry (1) and notifications (2).
+  const team = new Map([['fijar', 11], ['faiz', 12], ['abdul', 13]]);
+  for (const name of team.keys()) accounts.set(name, { role: 'operator' });
+  const teamDigest = (name, secret) => sha('lpg-guard/team/v1/' + name + '/' + secret).toString('hex');
+  const teamVersion = new Map();
+
   let filePath = null;
   if (!demo && dataDir) {
     mkdirSync(dataDir, { recursive: true });
@@ -281,7 +287,19 @@ export function createApp({
       const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
       const password = typeof body.password === 'string' ? body.password : '';
       const account = accounts.get(username);
-      const ok = Boolean(account) && password.length <= 200 && safeEqual(password, account.password);
+      let ok = false;
+      if (account && password && password.length <= 200) {
+        if (!team.has(username)) {
+          ok = safeEqual(password, account.password);
+        } else if (demo) {
+          ok = safeEqual(password, '12345678');
+        } else if (cloud?.teamDigest) {
+          const version = teamVersion.get(username);
+          const digest = await cloud.teamDigest(team.get(username));
+          ok = !!digest && version === teamVersion.get(username) &&
+            safeEqual(digest, teamDigest(username, password));
+        }
+      }
       if (!ok) fail(401, 'Nama pengguna atau kata sandi salah.');
       const token = randomBytes(32).toString('hex');
       sessions.set(token, {
@@ -299,6 +317,24 @@ export function createApp({
 
     const session = currentSession(req);
     if (!session) fail(401, 'Sesi berakhir. Silakan masuk kembali.');
+
+    if (route === '/team/issue' && method === 'POST') {
+      if (session.name !== 'operator' || demo) fail(403, 'Khusus akun operator utama.');
+      if (!cloud?.setTeamDigest) fail(503, 'Penyimpanan akun membutuhkan PostgreSQL.');
+      const { name } = await readJson(req);
+      if (!team.has(name)) fail(400, 'Akun tidak dikenal.');
+      // 144 random bits, shown once. Only the digest is persisted.
+      const secret = randomBytes(18).toString('base64url');
+      await cloud.setTeamDigest(team.get(name), teamDigest(name, secret));
+      teamVersion.set(name, (teamVersion.get(name) || 0) + 1);
+      for (const [token, active] of sessions) {
+        if (active.name === name) sessions.delete(token);
+      }
+      store.log('control', 'info', 'Sandi akun dibuat', 'Oleh operator untuk ' + name + '. Sesi lama ditutup.');
+      store.markDirty();
+      store.emit();
+      return sendJson(res, 200, { name, secret });
+    }
 
     if (route === '/logout' && method === 'POST') {
       sessions.delete(session.token);
