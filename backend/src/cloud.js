@@ -76,6 +76,19 @@ export function createCloud(env = {}) {
         return false;
       }
     },
+    // Separate from incident exports and device snapshots.
+    async teamDigest(id) {
+      if (!(await init())) throw new Error('Database akun tidak tersedia.');
+      const result = await pool.query("select data->>'digest' as digest from lpg_guard_state where id = $1", [id]);
+      return result.rows[0]?.digest ?? null;
+    },
+    async setTeamDigest(id, digest) {
+      if (!(await init())) throw new Error('Database akun tidak tersedia.');
+      await pool.query(
+        'insert into lpg_guard_state (id,data) values ($1,$2::jsonb) on conflict (id) do update set data=excluded.data, updated_at=now()',
+        [id, JSON.stringify({ digest })],
+      );
+    },
     async loadPush() {
       if (!(await init())) throw new Error('Database push tidak tersedia.');
       const result = await pool.query('select data from lpg_guard_state where id = 2');

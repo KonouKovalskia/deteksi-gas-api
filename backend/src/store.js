@@ -449,16 +449,16 @@ export class Store {
       timeout: false,
     };
     if (mismatch) {
-      this.log('control', 'warn', 'Periksa relay katup', this.lastCommand.reason);
+      this.log('control', 'warn', 'Periksa relay katup', `Oleh ${p.by}. ${this.lastCommand.reason}`);
     } else if (!f.cmdOk) {
       const hint = REJECT_HINT[p.cmd] ? ` ${REJECT_HINT[p.cmd]}` : '';
-      this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, `Ditolak perangkat.${hint}`.trim());
+      this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, `Oleh ${p.by}. Ditolak perangkat.${hint}`.trim());
     } else if (p.cmd==='configure'||p.cmd==='ota'){
-      this.log('control','info',LABELS[p.cmd],p.cmd==='ota'?'Permintaan diterima. Periksa nomor build setelah restart.':'Diterapkan oleh '+p.by+' · '+f.cfg?.join(', '));
+      this.log('control','info',LABELS[p.cmd],p.cmd==='ota'?`Permintaan oleh ${p.by} diterima. Periksa nomor build setelah restart.`:'Diterapkan oleh '+p.by+' · '+f.cfg?.join(', '));
     } else if (p.cmd === 'buzzer_test') {
       this.log('control', 'info', 'Tes buzzer dijalankan', `Oleh ${p.by}.`);
     } else if (p.cmd === 'calibrate') {
-      this.log('control', 'info', 'Kalibrasi ulang sensor gas', `Baseline baru: ${f.gasBaseline} ADC.`);
+      this.log('control', 'info', 'Kalibrasi ulang sensor gas', `Oleh ${p.by}. Baseline baru: ${f.gasBaseline} ADC.`);
     } else if (p.cmd === 'wifi_setup') {
       this.log(
         'device',
@@ -721,7 +721,7 @@ export class Store {
       if (reason) {
         this.pending = null;
         this.lastCommand = { id: p.id, cmd: p.cmd, by: p.by, at: iso(now), ok: false, timeout: expired, reason };
-        this.log('control', 'warn', 'Permintaan buka dibatalkan', reason);
+        this.log('control', 'warn', 'Permintaan buka dibatalkan', `Oleh ${p.by}. ${reason}`);
       }
     }
 
@@ -823,7 +823,7 @@ export class Store {
         at: iso(now),
         timeout: true,
       };
-      this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, 'Perangkat tidak merespons (timeout).');
+      this.log('control', 'warn', `Perintah gagal: ${LABELS[p.cmd] || p.cmd}`, `Oleh ${p.by}. Perangkat tidak merespons (timeout).`);
       changed = true;
     }
 
@@ -834,6 +834,20 @@ export class Store {
   }
 
   submitCommand(cmd, by, options={}) {
+    try {
+      return this.queueCommand(cmd, by, options);
+    } catch (err) {
+      // Always use the server session and a known label, never log request bodies.
+      if (COMMANDS.includes(cmd) && err.status === 409) {
+        this.log('control', 'warn', `Permintaan ditolak: ${LABELS[cmd]}`, `Oleh ${by}. ${err.message}`);
+        this.markDirty();
+        this.emit();
+      }
+      throw err;
+    }
+  }
+
+  queueCommand(cmd, by, options={}) {
     if (!COMMANDS.includes(cmd)) fail(400, 'Perintah tidak dikenal.');
     const now = this.now();
     if (!this.online || !this.latest || now - this.lastSeen > this.onlineMs) {
