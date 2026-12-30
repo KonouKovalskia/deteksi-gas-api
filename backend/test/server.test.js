@@ -69,6 +69,7 @@ async function startApp(options = {}) {
     now,
     autoTick: false,
     autoSim: false,
+    cloud: options.cloud ?? null,
     onlineMs: options.onlineMs ?? 8000,
     commandTtlMs: options.commandTtlMs ?? 8000,
   });
@@ -1067,4 +1068,68 @@ test('pengakuan alarm terkunci tercatat pada insiden setelah sensor pulih',async
   assert.equal(state.incidents[0].deviceId,'esp32-01');
   assert.ok(state.events.some((e)=>e.title==='Alarm diakui'));
  }finally{await app.close();}
+});
+
+test('tiga operator tim: sandi terpisah, nama dari sesi, konfirmasi dan pencabutan', async () => {
+  const db = new Map();
+  const cloud = {
+    async teamDigest(id) { return db.get(id); },
+    async setTeamDigest(id, digest) { db.set(id, digest); },
+    async save() { return true; }, async close() {},
+  };
+  const ctx = await startApp({ cloud });
+  const {base} = ctx;
+  const post = (path, cookie, body) => fetch(base+'/api/'+path, {
+    method:'POST', headers:{cookie,'content-type':'application/json'},body:JSON.stringify(body)
+  });
+  try {
+    const owner = await login(base,'operator',ENV.LIVE_OPERATOR_PASSWORD);
+    const viewer = await login(base,'pemantau',ENV.LIVE_VIEWER_PASSWORD);
+    assert.equal((await post('team/issue',viewer,{name:'abdul'})).status,403);
+    assert.equal((await post('team/issue',owner,{name:'operator'})).status,400);
+    const sessions={}, secrets={};
+    for (const name of ['fijar','faiz','abdul']) {
+      assert.equal((await post('login','',{username:name,password:'12345678'})).status,401);
+      const issue = await post('team/issue',owner,{name});
+      assert.equal(issue.status,200);
+      const {secret} = await issue.json();
+      secrets[name] = secret;
+      sessions[name] = await login(base,name,secret);
+      assert.equal((await post('team/issue',sessions[name],{name})).status,403);
+      assert.ok(!JSON.stringify(await getState(base,owner)).includes(secret));
+      assert.ok(!Array.from(db.values()).includes(secret));
+    }
+    assert.equal(new Set(Object.values(secrets)).size,3);
+    assert.equal((await post('login','',{username:'faiz',password:secrets.abdul})).status,401);
+    await postFrame(base,dangerFrame());
+    const req = await post('command',sessions.fijar,{cmd:'mute',by:'abdul'});
+    assert.equal(req.status,202);
+    const {command:pending}=await req.json();
+    assert.equal(pending.by,'fijar');
+    await postFrame(base,dangerFrame({uptime:11,cmdId:pending.id,buzzerMuted:true,buzzerNyala:false}));
+    let state=await getState(base,owner);
+    assert.ok(state.events.some(e=>e.title==='Buzzer dimatikan' && e.detail.includes('fijar')));
+    assert.equal((await command(base,sessions.faiz,'valve_open')).status,409);
+    assert.equal((await command(base,sessions.abdul,'unmute')).status,202);
+    ctx.advance(10000);
+    ctx.app.store.tick();
+    state=await getState(base,owner);
+    assert.ok(state.events.some(e=>e.detail.includes('faiz') && e.title.includes('ditolak')));
+    assert.ok(state.events.some(e=>e.detail.includes('abdul') && e.detail.includes('timeout')));
+    await post('team/issue',owner,{name:'fijar'});
+    assert.equal((await fetch(base+'/api/state',{headers:{cookie:sessions.fijar}})).status,401);
+    assert.equal((await post('login','',{username:'fijar',password:secrets.fijar})).status,401);
+    await getState(base,sessions.abdul);
+  } finally { await ctx.app.close(); }
+});
+
+test('sandi latihan hanya berlaku untuk tiga akun di simulator lokal',async()=>{
+  const ctx=await startApp({demo:true});
+  try {
+    for (const name of ['fijar','faiz','abdul']) {
+      const cookie=await login(ctx.base,name,'12345678');
+      const res=await fetch(ctx.base+'/api/session',{headers:{cookie}});
+      assert.deepEqual((await res.json()).user,{name,role:'operator'});
+    }
+  } finally { await ctx.app.close(); }
 });
